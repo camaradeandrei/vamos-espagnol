@@ -103,7 +103,7 @@ const defaults = () => ({
   cards: {}, xp: 0, level: 'A1',
   streak: { count: 0, last: null },
   days: {},
-  badges: {}, best: { speed: 0 }, placement: null, name: '', onboarded: false, diag: {},
+  badges: {}, best: { speed: 0 }, placement: null, name: '', onboarded: false, diag: {}, stories: {},
   settings: { newPerDay: 10, autoAudio: true, rate: 0.9, goal: 50, theme: 'auto' }
 });
 function load() {
@@ -179,7 +179,9 @@ const BADGES = [
   { id: 'bridges', icon: '🌉', name: 'Bâtisseur de ponts', desc: 'Découvrir les 13 règles FR → ES' },
   { id: 'traps', icon: '🕵️', name: 'Détective', desc: 'Découvrir tous les faux amis' },
   { id: 'speed20', icon: '⚡', name: 'Éclair', desc: '20 points en Contrarreloj' },
-  { id: 'test', icon: '🧭', name: 'Boussole', desc: 'Passer le test de niveau' }
+  { id: 'test', icon: '🧭', name: 'Boussole', desc: 'Passer le test de niveau' },
+  { id: 'reader', icon: '📖', name: 'Lecteur', desc: 'Lire une première histoire' },
+  { id: 'reader5', icon: '📚', name: 'Rat de bibliothèque', desc: 'Lire 5 histoires' }
 ];
 const topicDone = topicId => Object.values(TOPICS).flat().filter(t => t.id === topicId).every(t => t.ids.every(id => S.cards[id]));
 function checkBadges(ctx = {}) {
@@ -192,7 +194,8 @@ function checkBadges(ctx = {}) {
     words50: words >= 50, words150: words >= 150, words300: words >= 300, master50: mastered >= 50,
     goal: today().xp >= S.settings.goal,
     conj: topicDone('conjugacion'), bridges: topicDone('patrones'), traps: topicDone('falsos'),
-    speed20: S.best.speed >= 20, test: !!S.placement
+    speed20: S.best.speed >= 20, test: !!S.placement,
+    reader: Object.keys(S.stories || {}).length >= 1, reader5: Object.keys(S.stories || {}).length >= 5
   };
   const fresh = BADGES.filter(b => rules[b.id] && !S.badges[b.id]);
   for (const b of fresh) S.badges[b.id] = Date.now();
@@ -211,12 +214,21 @@ function pickVoice() {
 }
 const hasTTS = 'speechSynthesis' in window;
 if (hasTTS) { pickVoice(); speechSynthesis.onvoiceschanged = pickVoice; }
-function speak(text, rate) {
+function speak(text, rate, opt = {}) {
   if (!hasTTS) return;
   speechSynthesis.cancel();
   const u = new SpeechSynthesisUtterance(text.replace(/\s*\/\s*/g, ', ').replace(/—/g, ''));
-  u.lang = 'es-ES'; if (voice) u.voice = voice; u.rate = rate || S.settings.rate;
+  u.lang = 'es-ES'; u.rate = rate || S.settings.rate;
+  const v = opt.voice || voice; if (v) u.voice = v;
+  if (opt.pitch) u.pitch = opt.pitch;
+  if (opt.onend) u.onend = opt.onend;
   speechSynthesis.speak(u);
+}
+// Une voix (ou au moins un ton) différente par personnage.
+function speakerVoice(k) {
+  const vs = hasTTS ? speechSynthesis.getVoices().filter(v => /^es[-_]ES/i.test(v.lang)) : [];
+  const ordered = voice ? [voice, ...vs.filter(v => v !== voice)] : vs;
+  return { voice: ordered.length ? ordered[k % ordered.length] : null, pitch: ordered.length > 1 ? 1 : [1, 0.8, 1.2, 0.9][k % 4] };
 }
 
 /* ---------- Vérification des réponses écrites ---------- */
@@ -389,6 +401,7 @@ function submitName() {
 const finishOnboarding = () => { S.onboarded = true; save(); };
 
 function renderHome() {
+  stopStory();
   if (!S.onboarded) return renderWelcome(S.name && !hasProgress() ? 'bridge' : 'name');
   stopGame();
   screen = 'home'; sess = null;
@@ -449,6 +462,7 @@ function renderHome() {
       <button class="game" data-act="speed"><span class="g-icon">⚡</span><b>Contrarreloj</b><span>60 secondes, un max de mots. Record : ${S.best.speed}</span></button>
       <button class="game" data-act="placement"><span class="g-icon">🧭</span><b>Test de niveau</b><span>${S.placement ? `Dernier résultat : ${S.placement.level || 'Débutant'}` : '3 minutes pour situer ton niveau'}</span></button>
       <button class="game" data-act="sort"><span class="g-icon">🧹</span><b>Tri rapide</b><span>Déjà des bases ? Marque les mots que tu connais.</span></button>
+      <button class="game g-story" data-act="stories"><span class="g-icon">📖</span><b>Histoires</b><span>${(() => { const n = nextStory(); return n ? `Prête pour toi : ${esc(n.title)}` : "L'aventure de Léa en Espagne"; })()}</span></button>
       <button class="game g-diag" data-act="diag"><span class="g-icon">🩺</span><b>Diagnostic</b><span>${(() => { const t = diagTop()[0]; return t ? `Ton piège n°1 : ${esc(t.c.name)}` : diagTested() ? 'Aucun piège actif 🎉' : 'Tes pièges de francophone, en 2 min'; })()}</span></button>
     </div>
   </section>
@@ -1009,6 +1023,240 @@ function drillNext() {
   </div>`;
 }
 
+/* ---------- Mini-histoires : L'aventure de Léa ---------- */
+const STORIES = window.HISTORIAS || [];
+const tokens = s => fold(String(s).toLowerCase()).match(/[a-z]+/g) || [];
+const FUNC = new Set(tokens('a al con de del el en es la las lo los no o para por que se un una y yo tu te me mi su sus ya muy mas pero si que como donde cuando este esta esto ese esa eso hay le les nos os ni tambien hola bien'));
+// Un mot espagnol est « transparent » s'il ressemble à un mot de la traduction française de la même phrase.
+function cogPair(es, fr) {
+  if (es.length < 4 || fr.length < 4) return false;
+  const a = cogShape(es), t = cogShape(COG_ES.reduce((x, [r, to]) => r.test(x) ? x.replace(r, to) : x, es)), b = cogShape(fr);
+  return [a, t].some(x => 1 - levD(x, b) / Math.max(x.length, b.length) >= 0.75);
+}
+function knownForms() {
+  const set = new Set(FUNC);
+  for (const [id, st] of Object.entries(S.cards)) {
+    const c = CARDS[id]; if (!c) continue;
+    const add = x => tokens(x).forEach(w => set.add(w));
+    if (c.kind === 'conj') { add(c.es); c.forms.forEach(f => f && add(f)); }
+    else if (c.kind === 'pattern') c.examples.forEach(e => add(e[1]));
+    else { add(c.es.replace(ART, '')); if (st.reps >= 2) add(c.ex); }
+  }
+  return set;
+}
+function storyCoverage(st, known) {
+  const names = new Set(Object.values(st.cast).flatMap(n => tokens(n)).concat(tokens('Léa Lucía Pablo')));
+  let tot = 0, ok = 0;
+  for (const [, es, fr] of st.lines) {
+    const frT = tokens(fr);
+    for (const w of tokens(es)) {
+      if (names.has(w)) continue;
+      tot++;
+      if (known.has(w) || frT.some(f => cogPair(w, f))) ok++;
+    }
+  }
+  return tot ? Math.round(100 * ok / tot) : 100;
+}
+const STORY_READY = 85, STORY_CLOSE = 70;
+// Niveau atteint : le plus haut niveau dont on a vu au moins 25 % des cartes (ou le résultat du test).
+function reachedLevel() {
+  let idx = -1;
+  LEVELS.forEach((l, i) => { if (TOPICS[l.id] && levelStats(l.id).seen >= 0.25 * levelStats(l.id).total) idx = i; });
+  const pl = S.placement && S.placement.level ? LEVELS.findIndex(l => l.id === S.placement.level) : -1;
+  return Math.max(idx, pl);
+}
+const storyState = (st, known, reached = reachedLevel()) => {
+  const done = (S.stories || {})[st.id], cov = storyCoverage(st, known);
+  const lvlOk = LEVELS.findIndex(l => l.id === st.level) <= reached + 1;
+  return { done, cov, tier: done ? 'done' : cov >= STORY_READY && lvlOk ? 'ready' : cov >= STORY_CLOSE ? 'close' : 'early' };
+};
+const STORY_TIER = { done: '✅ Lue', ready: '🟢 Prête pour toi', close: '🟡 Un petit défi', early: '🔴 Encore un peu tôt' };
+function nextStory(known = knownForms()) {
+  const reached = reachedLevel();
+  return STORIES.find(st => storyState(st, known, reached).tier === 'ready') || null;
+}
+
+// Dictionnaire pour toucher un mot : cartes du jeu + lexique de l'histoire.
+const DICT = (() => {
+  const d = {};
+  for (const c of Object.values(CARDS)) {
+    if (c.kind === 'pattern') continue;
+    if (c.kind === 'conj') { c.forms.forEach(f => { if (f) { const k = fold(f.toLowerCase()); if (!d[k]) d[k] = `${c.es} : ${c.fr} (${c.tense})`; } }); continue; }
+    const w = c.es.replace(ART, '').replace(/[¿?¡!]/g, '').trim().toLowerCase();
+    if (!/\s/.test(w)) { const k = fold(w); if (!d[k]) d[k] = c.fr; }
+  }
+  return d;
+})();
+function glossFor(st, li, raw) {
+  const w = fold(raw.toLowerCase()), line = fold(st.lines[li][1].toLowerCase());
+  const gl = Object.entries(st.gl || {}).map(([k, v]) => [fold(k.toLowerCase()), k, v]);
+  const one = gl.find(([k]) => k === w);
+  if (one) return { w: one[1], t: one[2] };
+  const phrase = gl.find(([k]) => k.includes(' ') && tokens(k).includes(w) && line.includes(k));
+  if (phrase) return { w: phrase[1], t: phrase[2] };
+  if (DICT[w]) return { w: raw, t: DICT[w] };
+  if (FUNC.has(w)) return { w: raw, t: 'petit mot grammatical — vois la traduction de la phrase' };
+  const fr = tokens(st.lines[li][2]).find(f => cogPair(w, f));
+  if (fr) return { w: raw, t: `≈ ${fr} (mot transparent)` };
+  return { w: raw, t: 'touche 🇫🇷 pour la traduction de la phrase' };
+}
+
+let story = null;
+const stopStory = () => { if (story && story.playing && hasTTS) speechSynthesis.cancel(); story = null; };
+
+function renderStories() {
+  stopGame(); stopStory();
+  screen = 'stories'; sess = null;
+  const known = knownForms(), reached = reachedLevel();
+  const read = Object.keys(S.stories || {}).length;
+  app.innerHTML = `<div class="diag pop">
+    <div class="diag-head"><button class="icon-btn" data-act="home" aria-label="Retour">←</button><h1>📖 Histoires</h1></div>
+    <section class="hero st-intro">
+      <b>L'aventure de Léa</b>
+      <p>Léa, une étudiante lyonnaise, part un an en Espagne. Suis-la de son arrivée à Madrid (A1) jusqu'à son départ (C1).
+      Chaque histoire est marquée selon <b>la part des mots que tu connais déjà</b> : lire en comprenant presque tout est la meilleure façon de progresser.</p>
+      <span class="muted small">${read} / ${STORIES.length} histoires lues</span>
+    </section>
+    ${LEVELS.filter(l => STORIES.some(st => st.level === l.id)).map(l => `<h2>${l.id} · ${l.name}</h2>
+      <div class="d-list">${STORIES.filter(st => st.level === l.id).map(st => { const s = storyState(st, known, reached); return `<button class="d-row st-row ${s.tier}" data-act="story" data-id="${st.id}">
+        <span class="t-icon">${st.icon}</span>
+        <span class="t-main"><span class="t-name">${esc(st.title)}</span><span class="muted small">${esc(st.fr)}</span>
+          <span class="st-tier">${STORY_TIER[s.tier]}${s.done ? ` · ${s.done.score}/${st.quiz.length}` : ` · ${s.cov} % de mots connus`}</span></span>
+        <span class="d-st">›</span>
+      </button>`; }).join('')}</div>`).join('')}
+  </div>`;
+}
+
+const tokHTML = (text, li) => esc(text).replace(/([A-Za-zÁÉÍÓÚÜÑáéíóúüñ]+)/g, `<span class="tok" data-act="st-word" data-l="${li}" data-w="$1">$1</span>`);
+function openStory(id) {
+  const st = STORIES.find(x => x.id === id); if (!st) return;
+  stopGame(); stopStory();
+  story = { st, looked: new Map(), fr: false, playing: false, phase: 'read' };
+  screen = 'story';
+  renderStory();
+}
+function renderStory() {
+  const { st } = story, speakers = [...new Set(st.lines.map(l => l[0]).filter(k => k !== 'N'))];
+  const me = speakers.includes('L') ? 'L' : speakers[0];
+  app.innerHTML = `<div class="story ${story.fr ? 'show-fr' : ''}">
+    <div class="study-top">
+      <button class="icon-btn" data-act="stories" aria-label="Retour">←</button>
+      <div class="st-place">📍 ${esc(st.place)}</div>
+      <span class="pill">${st.level}</span>
+    </div>
+    <header class="st-head pop">
+      <div class="st-icon">${st.icon}</div>
+      <h1>${esc(st.title)}</h1>
+      <p class="muted">${esc(st.fr)}</p>
+      <div class="row st-tools">
+        ${hasTTS ? `<button class="btn ghost" data-act="st-play">${story.playing ? '⏹ Arrêter' : '▶ Tout écouter'}</button>` : ''}
+        <button class="btn ghost ${story.fr ? 'on' : ''}" data-act="st-fr">🇫🇷 ${story.fr ? 'Masquer' : 'Traduction'}</button>
+      </div>
+      <p class="hint">Touche un mot pour le traduire · 🔊 pour écouter une réplique</p>
+    </header>
+    <div class="st-lines">${st.lines.map(([k, es, fr], i) => k === 'N'
+      ? `<div class="st-n" data-line="${i}"><p>${tokHTML(es, i)} ${audioIcon(i)}</p><p class="st-fr">${esc(fr)}</p></div>`
+      : `<div class="st-line ${k === me ? 'me' : ''}" data-line="${i}"><span class="st-who">${esc(st.cast[k] || k)}</span>
+          <div class="st-bubble"><p>${tokHTML(es, i)} ${audioIcon(i)}</p><p class="st-fr">${esc(fr)}</p></div></div>`).join('')}</div>
+    <div class="actions"><button class="btn primary big" data-act="st-quiz">J'ai compris → ${st.quiz.length} questions</button></div>
+    <div id="gloss" class="gloss" role="status" aria-live="polite"></div>
+  </div>`;
+}
+const audioIcon = i => hasTTS ? `<button class="audio sm" data-act="st-say" data-l="${i}" aria-label="Écouter">🔊</button>` : '';
+function sayLine(i, onend) {
+  const { st } = story, k = st.lines[i][0];
+  const order = [...new Set(st.lines.map(l => l[0]))];
+  document.querySelectorAll('[data-line]').forEach(el => el.classList.toggle('playing', +el.dataset.line === i));
+  speak(st.lines[i][1], null, { ...speakerVoice(order.indexOf(k)), onend });
+}
+function playAll() {
+  if (!story) return;
+  if (story.playing) { story.playing = false; speechSynthesis.cancel(); renderStory(); return; }
+  story.playing = true; renderStory();
+  const step = i => {
+    if (!story || !story.playing) return;
+    if (i >= story.st.lines.length) { story.playing = false; renderStory(); return; }
+    const el = document.querySelector(`[data-line="${i}"]`); if (el && el.scrollIntoView) el.scrollIntoView({ block: 'center', behavior: reducedMotion() ? 'auto' : 'smooth' });
+    sayLine(i, () => setTimeout(() => step(i + 1), 350));
+  };
+  step(0);
+}
+function showGloss(el) {
+  const g = glossFor(story.st, +el.dataset.l, el.dataset.w);
+  story.looked.set(g.w.toLowerCase(), g);
+  const box = $('#gloss');
+  box.innerHTML = `<b>${esc(g.w)}</b><span>${esc(g.t)}</span>`;
+  box.classList.add('show');
+  document.querySelectorAll('.tok.on').forEach(t => t.classList.remove('on'));
+  el.classList.add('on');
+  speak(g.w);
+  clearTimeout(showGloss._t); showGloss._t = setTimeout(() => box.classList.remove('show'), 4000);
+}
+
+function startStoryQuiz() {
+  if (story.playing) { story.playing = false; speechSynthesis.cancel(); }
+  story.phase = 'quiz'; story.qi = 0; story.ok = 0; story.answered = false;
+  story.quiz = story.st.quiz.map(([q, a, w]) => ({ q, a, opts: shuffle([a, ...w]) }));
+  renderStoryQuiz();
+}
+function renderStoryQuiz() {
+  const s = story, it = s.quiz[s.qi], ans = s.answered;
+  app.innerHTML = `<div class="study">
+    <div class="study-top">
+      <button class="icon-btn" data-act="story" data-id="${s.st.id}" aria-label="Relire">←</button>
+      <div class="progress"><div style="width:${Math.round(100 * (s.qi + (ans ? 1 : 0)) / s.quiz.length)}%"></div></div>
+      <span class="pill">${s.qi + 1}/${s.quiz.length}</span>
+    </div>
+    <div class="card pop">
+      <div class="tag"><span class="tag-mode">📖 As-tu compris ?</span><span>${s.st.icon} ${esc(s.st.title)}</span></div>
+      <div class="prompt-fr st-q">${esc(it.q)}</div>
+      <div class="options">${it.opts.map((o, i) => {
+        const cls = !ans ? '' : o === it.a ? 'right' : i === s.picked ? 'wrong' : 'dim';
+        return `<button class="option ${cls}" data-act="sq-pick" data-i="${i}" ${ans ? 'disabled' : ''}><kbd>${i + 1}</kbd><span>${esc(o)}</span></button>`;
+      }).join('')}</div>
+    </div>
+    <div class="actions">${ans ? `<div class="feedback ${it.opts[s.picked] === it.a ? 'ok' : 'ko'}">${it.opts[s.picked] === it.a ? '¡Correcto! 🎉' : `Réponse : ${esc(it.a)}`}</div>
+      <button class="btn primary big" data-act="sq-next">Continuer <kbd>Entrée</kbd></button>` : ''}</div>
+  </div>`;
+}
+function pickStoryQuiz(i) {
+  const s = story;
+  if (!s || s.phase !== 'quiz' || s.answered) return;
+  s.answered = true; s.picked = i;
+  if (s.quiz[s.qi].opts[i] === s.quiz[s.qi].a) s.ok++; else buzz([30, 40, 30]);
+  renderStoryQuiz();
+}
+function nextStoryQuiz() {
+  const s = story;
+  if (!s || s.phase !== 'quiz' || !s.answered) return;
+  if (++s.qi < s.quiz.length) { s.answered = false; return renderStoryQuiz(); }
+  endStory();
+}
+function endStory() {
+  const s = story, st = s.st, n = s.quiz.length, first = !(S.stories || {})[st.id];
+  const prev = (S.stories || {})[st.id];
+  S.stories[st.id] = { score: Math.max(s.ok, prev ? prev.score : 0), at: Date.now() };
+  const xp = (first ? 15 : 5) + 5 * s.ok;
+  addXP(xp); bumpStreak(); save();
+  const badges = checkBadges();
+  const looked = [...s.looked.values()];
+  const nxt = STORIES[STORIES.indexOf(st) + 1];
+  story = null; screen = 'gameEnd';
+  if (s.ok === n) setTimeout(confetti, 150);
+  app.innerHTML = `<div class="summary pop">
+    <div class="sum-emoji">${s.ok === n ? '🏆' : s.ok ? '📖' : '💪'}</div>
+    <h1>${s.ok === n ? '¡Lo has entendido todo!' : s.ok ? '¡Muy bien!' : '¡Sigue así!'}</h1>
+    <p class="hero-sub">${st.icon} ${esc(st.title)} · <b>${s.ok}/${n}</b> bonnes réponses · <b>+${xp} XP</b></p>
+    ${looked.length ? `<div class="advice"><b>🔎 Les mots que tu as touchés</b><ul class="st-looked">${looked.map(g => `<li><b>${esc(g.w)}</b> — ${esc(g.t)}</li>`).join('')}</ul></div>` : ''}
+    ${badgeChips(badges)}
+    <div class="actions">
+      ${nxt ? `<button class="btn primary big" data-act="story" data-id="${nxt.id}">Histoire suivante : ${nxt.icon} ${esc(nxt.title)}</button>` : ''}
+      <button class="btn ghost" data-act="stories">📖 Toutes les histoires</button>
+      <button class="btn ghost" data-act="home">Retour à l'accueil <kbd>Entrée</kbd></button>
+    </div>
+  </div>`;
+}
+
 /* ---------- Bilan ---------- */
 function tomorrowHTML() {
   const end = new Date(); end.setDate(end.getDate() + 1); end.setHours(23, 59, 59, 999);
@@ -1039,6 +1287,7 @@ function renderSummary() {
     </div>
     <p class="streak-line">🔥 Série : <b>${streakNow()} jour${streakNow() > 1 ? 's' : ''}</b></p>
     ${tomorrowHTML()}
+    ${(() => { const n = nextStory(); return n ? `<button class="st-ready" data-act="story" data-id="${n.id}">📖 Histoire prête pour toi : <b>${n.icon} ${esc(n.title)}</b> →</button>` : ''; })()}
     ${levelUp ? `<div class="levelup">⬆️ Niveau ${after.n} atteint${after.title !== before.title ? ` : nouveau titre <b>${after.title}</b> !` : ' !'}</div>` : ''}
     ${badgeChips(badges)}
     <div class="actions">
@@ -1384,6 +1633,15 @@ const ACTIONS = {
   'pl-pick': el => pickPlacement(+el.dataset.i),
   sort: startSort,
   diag: renderDiag,
+  stories: renderStories,
+  story: el => openStory(el.dataset.id),
+  'st-word': el => showGloss(el),
+  'st-say': el => { if (story) { story.playing = false; sayLine(+el.dataset.l); } },
+  'st-play': playAll,
+  'st-fr': () => { story.fr = !story.fr; document.querySelector('.story').classList.toggle('show-fr', story.fr); const b = document.querySelector('[data-act="st-fr"]'); b.classList.toggle('on', story.fr); b.textContent = story.fr ? '🇫🇷 Masquer' : '🇫🇷 Traduction'; },
+  'st-quiz': startStoryQuiz,
+  'sq-pick': el => pickStoryQuiz(+el.dataset.i),
+  'sq-next': nextStoryQuiz,
   'diag-express': startExpress,
   drill: el => startDrill(el.dataset.id),
   'drill-pick': el => pickDrill(+el.dataset.i),
@@ -1406,6 +1664,12 @@ document.addEventListener('click', e => {
 document.addEventListener('keydown', e => {
   if (modalRoot.innerHTML) { if (e.key === 'Escape') closeModal(); return; }
   if ((screen === 'summary' || screen === 'gameEnd') && e.key === 'Enter') { e.preventDefault(); renderHome(); return; }
+  if (story && story.phase === 'quiz') {
+    const k = /^[1-4]$/.test(e.key) ? +e.key : 0;
+    if (k && !story.answered) pickStoryQuiz(k - 1);
+    else if ((e.key === 'Enter' || e.key === ' ') && story.answered) { e.preventDefault(); nextStoryQuiz(); }
+    return;
+  }
   if (game) {
     if (e.key === 'Escape') { ACTIONS['game-quit'](); return; }
     const n = /^[1-4]$/.test(e.key) ? +e.key : 0;
