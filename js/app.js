@@ -440,6 +440,8 @@ function renderHome() {
     </div>
   </section>
 
+  ${installBanner()}
+
   <section class="hero">
     <div class="hero-head"><span class="badge">${lvl}</span><h1>${todo ? `¡Hola${S.name ? ', ' + esc(S.name) : ''}! Ta séance du jour` : `¡Todo listo${S.name ? ', ' + esc(S.name) : ''}! ✨`}</h1></div>
     ${todo ? `
@@ -1455,6 +1457,52 @@ function pronNext() {
   </div>`;
 }
 
+/* ---------- Installation sur l'écran d'accueil ---------- */
+const isStandalone = () => (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone === true;
+const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent || '') || (/Macintosh/.test(navigator.userAgent || '') && navigator.maxTouchPoints > 1);
+let installEvt = null;
+window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvt = e; if (screen === 'home') renderHome(); });
+window.addEventListener('appinstalled', () => { installEvt = null; toast('📲 ¡Vamos! est installé !'); if (screen === 'home') renderHome(); });
+const canInstall = () => /^https?:$/.test(location.protocol) && !isStandalone() && (installEvt || isIOS);
+// Le bandeau n'apparaît qu'après une première séance, et plus après « Plus tard » (pendant 2 semaines).
+function installBanner() {
+  if (!canInstall() || !Object.keys(S.cards).length) return '';
+  if (S.settings.installLater && Date.now() - S.settings.installLater < 14 * FSRS.DAY) return '';
+  return `<section class="install">
+    <span class="i-icon">📲</span>
+    <div class="i-main"><b>Installe ¡Vamos! sur ton ${isIOS ? 'iPhone' : 'appareil'}</b><span>Une icône sur l'écran d'accueil, en plein écran, même sans internet.</span></div>
+    <div class="i-btns"><button class="btn primary" data-act="install">Installer</button><button class="link-btn" data-act="install-later">Plus tard</button></div>
+  </section>`;
+}
+async function doInstall() {
+  if (installEvt) {
+    installEvt.prompt();
+    const r = await installEvt.userChoice.catch(() => null);
+    installEvt = null;
+    if (r && r.outcome === 'accepted') toast('📲 Installation en cours…');
+    if (screen === 'home') renderHome();
+    return;
+  }
+  const safari = !/CriOS|FxiOS|EdgiOS|OPiOS/.test(navigator.userAgent || '');
+  modalRoot.innerHTML = `<div class="overlay" data-act="overlay">
+    <div class="modal pop" role="dialog" aria-modal="true" aria-labelledby="inst-title">
+      <div class="modal-head"><h2 id="inst-title">📲 Installer sur iPhone</h2><button class="icon-btn" data-act="close-modal" aria-label="Fermer">✕</button></div>
+      ${safari ? '' : `<p class="tip warn"><b>💡</b>Pour un meilleur résultat, ouvre cette page dans <b>Safari</b>.</p>`}
+      <ol class="i-steps">
+        <li><span class="i-num">1</span><div>Touche <b>Partager</b> <span class="i-key">⬆️</span> en bas de l'écran.<small>Tu ne le vois pas ? Touche d'abord <span class="i-key">•••</span> à droite de la barre d'adresse.</small></div></li>
+        <li><span class="i-num">2</span><div>Fais défiler et choisis <b>« Sur l'écran d'accueil »</b> <span class="i-key">⊕</span>.<small>Absent ? Tout en bas : « Modifier les actions… ».</small></div></li>
+        <li><span class="i-num">3</span><div>Laisse <b>« Ouvrir en tant qu'app web »</b> activé et touche <b>« Ajouter »</b>.</div></li>
+      </ol>
+      <p class="muted small">Ta progression actuelle reste dans Safari : pour la retrouver dans l'appli, fais ⚙️ → 💾 Sauvegarder ici, puis 📂 Restaurer dans l'appli.</p>
+      <button class="btn primary big" data-act="close-modal">Compris !</button>
+    </div>
+  </div>`;
+}
+// Demande au navigateur de ne pas effacer la progression quand l'espace manque.
+function persistStorage() {
+  try { if (navigator.storage && navigator.storage.persist) navigator.storage.persisted().then(p => p || navigator.storage.persist()).catch(() => {}); } catch (e) { /* ignore */ }
+}
+
 /* ---------- Bilan ---------- */
 function tomorrowHTML() {
   const end = new Date(); end.setDate(end.getDate() + 1); end.setHours(23, 59, 59, 999);
@@ -1466,6 +1514,7 @@ function tomorrowHTML() {
 }
 function renderSummary() {
   screen = 'summary';
+  persistStorage();
   const acc = sess.graded ? Math.round(100 * sess.correct / sess.graded) : 0;
   const more = levelStats(sess.lvl, sess.topicId).fresh > 0;
   const title = acc >= 90 ? '¡Increíble!' : acc >= 70 ? '¡Muy bien!' : '¡Buen trabajo!';
@@ -1520,6 +1569,7 @@ function openSettings() {
       <label class="field"><span>Thème</span>
         <select id="set-theme">${[['auto', 'Automatique (comme l\'appareil)'], ['light', 'Clair'], ['dark', 'Sombre']].map(([v, l]) => `<option value="${v}" ${v === st.theme ? 'selected' : ''}>${l}</option>`).join('')}</select>
       </label>
+      ${canInstall() ? `<button class="btn ghost" data-act="install">📲 Installer l'application</button>` : ''}
       <hr>
       <p class="muted small">Ta progression est enregistrée sur cet appareil. Fais une sauvegarde pour la transférer sur un autre appareil ou la mettre à l'abri.</p>
       <div class="row">
@@ -1832,6 +1882,8 @@ const ACTIONS = {
   sort: startSort,
   diag: renderDiag,
   stories: renderStories,
+  install: () => { if (modalRoot.innerHTML) modalRoot.innerHTML = ''; doInstall(); },
+  'install-later': () => { S.settings.installLater = Date.now(); save(); renderHome(); },
   pron: renderPronList,
   'pr-open': el => openPron(el.dataset.id),
   'pr-next': pronNext,
@@ -1920,5 +1972,6 @@ if (window.matchMedia) { const mq = matchMedia('(prefers-color-scheme: dark)'); 
 if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
   window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
 }
+if (isStandalone()) persistStorage();
 renderHome();
 })();
