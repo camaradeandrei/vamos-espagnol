@@ -46,6 +46,7 @@ data/a1.js … c1.js      колоды по уровням
 data/placement.js       вопросы теста уровня
 data/pieges.js          «ловушки» франкоговорящих для диагностики
 data/historias.js       мини-истории «L'aventure de Léa» (A1–C1)
+data/pronunciacion.js   модули произношения (r, jota, θ, b=v, ударение…)
 manifest.webmanifest    описание приложения для установки
 sw.js                   офлайн-кэш (service worker)
 icons/                  иконки

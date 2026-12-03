@@ -103,7 +103,7 @@ const defaults = () => ({
   cards: {}, xp: 0, level: 'A1',
   streak: { count: 0, last: null },
   days: {},
-  badges: {}, best: { speed: 0 }, placement: null, name: '', onboarded: false, diag: {}, stories: {},
+  badges: {}, best: { speed: 0 }, placement: null, name: '', onboarded: false, diag: {}, stories: {}, pron: {},
   settings: { newPerDay: 10, autoAudio: true, rate: 0.9, goal: 50, theme: 'auto' }
 });
 function load() {
@@ -181,7 +181,8 @@ const BADGES = [
   { id: 'speed20', icon: '⚡', name: 'Éclair', desc: '20 points en Contrarreloj' },
   { id: 'test', icon: '🧭', name: 'Boussole', desc: 'Passer le test de niveau' },
   { id: 'reader', icon: '📖', name: 'Lecteur', desc: 'Lire une première histoire' },
-  { id: 'reader5', icon: '📚', name: 'Rat de bibliothèque', desc: 'Lire 5 histoires' }
+  { id: 'reader5', icon: '📚', name: 'Rat de bibliothèque', desc: 'Lire 5 histoires' },
+  { id: 'voice', icon: '🎤', name: 'Bonne voix', desc: 'Réussir 80 % d\'un module de prononciation' }
 ];
 const topicDone = topicId => Object.values(TOPICS).flat().filter(t => t.id === topicId).every(t => t.ids.every(id => S.cards[id]));
 function checkBadges(ctx = {}) {
@@ -195,7 +196,8 @@ function checkBadges(ctx = {}) {
     goal: today().xp >= S.settings.goal,
     conj: topicDone('conjugacion'), bridges: topicDone('patrones'), traps: topicDone('falsos'),
     speed20: S.best.speed >= 20, test: !!S.placement,
-    reader: Object.keys(S.stories || {}).length >= 1, reader5: Object.keys(S.stories || {}).length >= 5
+    reader: Object.keys(S.stories || {}).length >= 1, reader5: Object.keys(S.stories || {}).length >= 5,
+    voice: Object.values(S.pron || {}).some(p => p.pct >= 80)
   };
   const fresh = BADGES.filter(b => rules[b.id] && !S.badges[b.id]);
   for (const b of fresh) S.badges[b.id] = Date.now();
@@ -401,7 +403,7 @@ function submitName() {
 const finishOnboarding = () => { S.onboarded = true; save(); };
 
 function renderHome() {
-  stopStory();
+  stopStory(); stopPron();
   if (!S.onboarded) return renderWelcome(S.name && !hasProgress() ? 'bridge' : 'name');
   stopGame();
   screen = 'home'; sess = null;
@@ -463,6 +465,7 @@ function renderHome() {
       <button class="game" data-act="placement"><span class="g-icon">🧭</span><b>Test de niveau</b><span>${S.placement ? `Dernier résultat : ${S.placement.level || 'Débutant'}` : '3 minutes pour situer ton niveau'}</span></button>
       <button class="game" data-act="sort"><span class="g-icon">🧹</span><b>Tri rapide</b><span>Déjà des bases ? Marque les mots que tu connais.</span></button>
       <button class="game g-story" data-act="stories"><span class="g-icon">📖</span><b>Histoires</b><span>${(() => { const n = nextStory(); return n ? `Prête pour toi : ${esc(n.title)}` : "L'aventure de Léa en Espagne"; })()}</span></button>
+      <button class="game g-pron" data-act="pron"><span class="g-icon">🗣️</span><b>Prononciation</b><span>r roulé, jota, « th »… avec ton micro</span></button>
       <button class="game g-diag" data-act="diag"><span class="g-icon">🩺</span><b>Diagnostic</b><span>${(() => { const t = diagTop()[0]; return t ? `Ton piège n°1 : ${esc(t.c.name)}` : diagTested() ? 'Aucun piège actif 🎉' : 'Tes pièges de francophone, en 2 min'; })()}</span></button>
     </div>
   </section>
@@ -1257,6 +1260,201 @@ function endStory() {
   </div>`;
 }
 
+/* ---------- Prononciation ---------- */
+const PRON = window.PRONUNCIACION || [];
+const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+const canRecord = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder);
+let srBroken = false;
+const pronMode = () => SR && !srBroken ? 'sr' : canRecord ? 'rec' : 'listen';
+const NUMW = { 1: 'uno', 2: 'dos', 3: 'tres', 4: 'cuatro', 5: 'cinco', 6: 'seis', 7: 'siete', 8: 'ocho', 9: 'nueve', 10: 'diez', 100: 'cien' };
+const normSp = (x, strict) => { const t = String(x).toLowerCase().replace(/\d+/g, d => NUMW[d] || d).replace(/[^a-záéíóúüñ ]/g, ' ').replace(/\s+/g, ' ').trim(); return strict ? t : fold(t); };
+// Verdict : bonne réponse, confusion connue (pero/perro…), ou proche pour une phrase.
+function judgeSpeech(item, alts, strict) {
+  const [es, , conf] = item, t = normSp(es, strict);
+  const top = alts[0] || '';
+  // Paires minimales : c'est la meilleure hypothèse du moteur qui tranche (pero ≠ perro).
+  if (conf && normSp(top, strict) !== t) for (const [w, msg] of Object.entries(conf)) if (normSp(top, strict).split(' ').includes(normSp(w, strict))) return { ok: false, heard: top, msg };
+  const hit = alts.find(a => normSp(a, strict) === t);
+  if (hit) return { ok: true, heard: hit };
+  if (t.includes(' ')) {
+    const best = alts.map(a => ({ a, r: 1 - lev(normSp(a, strict), t) / Math.max(t.length, 1) })).sort((x, y) => y.r - x.r)[0];
+    if (best && best.r >= 0.8) return { ok: true, heard: best.a, close: true };
+  }
+  return { ok: false, heard: top };
+}
+
+let pron = null;
+function stopPron() {
+  if (!pron) return;
+  try { if (pron.rec && pron.rec.state === 'recording') pron.rec.stop(); } catch (e) { /* ignore */ }
+  try { if (pron.recog) pron.recog.abort(); } catch (e) { /* ignore */ }
+  if (pron.stream) pron.stream.getTracks().forEach(t => t.stop());
+  pron = null;
+}
+function renderPronList() {
+  stopGame(); stopStory(); stopPron();
+  screen = 'pron'; sess = null;
+  const mode = pronMode();
+  app.innerHTML = `<div class="diag pop">
+    <div class="diag-head"><button class="icon-btn" data-act="home" aria-label="Retour">←</button><h1>🗣️ Prononciation</h1></div>
+    <section class="hero st-intro">
+      <b>Les sons qui trahissent un accent français</b>
+      <p>r roulé, jota, « th » d'Espagne, b = v, voyelles sans nasale… Écoute le modèle, puis parle.</p>
+      <div class="pr-mode">${mode === 'sr' ? `🎤 <b>Reconnaissance vocale active.</b> Ton navigateur écoute et te dit ce qu'il a compris. <span class="muted">(La voix est analysée par le service vocal de ton appareil : Apple ou Google.)</span>`
+        : mode === 'rec' ? `🎙️ <b>Mode « écoute & compare ».</b> Ce navigateur ne reconnaît pas la voix ici : tu t'enregistres, puis tu compares avec le modèle.${isApple ? ' <span class="muted">Sur iPhone, la reconnaissance vocale marche dans Safari (avec Siri activé), pas toujours dans l\'appli installée.</span>' : ''}`
+        : `👂 <b>Mode écoute.</b> Ce navigateur n'a pas accès au micro : écoute et répète à voix haute.`}</div>
+    </section>
+    <div class="d-list">${PRON.map(m => { const p = (S.pron || {})[m.id]; return `<button class="d-row ${p ? (p.pct >= 80 ? 'ok' : 'watch') : 'new'}" data-act="pr-open" data-id="${m.id}">
+      <span class="t-icon">${m.icon}</span>
+      <span class="t-main"><span class="t-name">${esc(m.name)}</span><span class="t-bar"><i style="width:${p ? p.pct : 0}%"></i></span></span>
+      <span class="d-st">${p ? p.pct + ' %' : '›'}</span>
+    </button>`; }).join('')}</div>
+  </div>`;
+}
+function openPron(id) {
+  const mod = PRON.find(m => m.id === id); if (!mod) return;
+  stopPron();
+  pron = { mod, i: -1, ok: 0, attempt: 0, res: null, listening: false };
+  screen = 'pronItem';
+  renderPron();
+}
+function renderPron() {
+  const p = pron, m = p.mod;
+  if (p.i < 0) {
+    app.innerHTML = `<div class="study">
+      <div class="study-top"><button class="icon-btn" data-act="pron" aria-label="Retour">←</button><div class="progress"><div style="width:0%"></div></div><span class="pill">${m.items.length} mots</span></div>
+      <div class="card pop">
+        <div class="tag"><span class="tag-mode">🗣️ Prononciation</span></div>
+        <div class="st-icon">${m.icon}</div>
+        <h1 class="pr-title">${esc(m.name)}</h1>
+        <div class="pr-rule">${m.rule}</div>
+        <div class="tip"><b>💡 Astuce</b>${esc(m.tip)}</div>
+      </div>
+      <div class="actions"><button class="btn primary big" data-act="pr-next">C'est parti →</button></div>
+    </div>`;
+    return;
+  }
+  const it = m.items[p.i], [es, fr] = it, mode = pronMode(), r = p.res;
+  const long = es.split(' ').length > 3;
+  const done = r && (r.ok || r.self != null);
+  app.innerHTML = `<div class="study">
+    <div class="study-top"><button class="icon-btn" data-act="pron" aria-label="Retour">←</button>
+      <div class="progress"><div style="width:${Math.round(100 * (p.i + (done ? 1 : 0)) / m.items.length)}%"></div></div>
+      <span class="pill">${p.i + 1}/${m.items.length}</span></div>
+    <div class="card pop">
+      <div class="tag"><span class="tag-mode">${m.icon} ${esc(m.name)}</span></div>
+      <div class="word ${long ? 'pr-long' : ''}"><span>${esc(es)}</span></div>
+      <div class="trans">${esc(fr)}</div>
+      <div class="row pr-listen">
+        ${hasTTS ? `<button class="btn ghost" data-act="pr-say">🔊 Écouter</button><button class="btn ghost" data-act="pr-slow">🐢 Lentement</button>` : ''}
+      </div>
+      ${mode === 'listen' ? `<p class="hint">Écoute, puis répète à voix haute deux ou trois fois.</p>` : `
+        <button class="mic ${p.listening ? 'on' : ''}" data-act="pr-mic" aria-label="${mode === 'sr' ? 'Parler' : 'S\'enregistrer'}">${p.listening ? (mode === 'rec' ? '⏹' : '👂') : '🎤'}</button>
+        <p class="hint">${p.listening ? (mode === 'sr' ? 'Je t\'écoute… parle maintenant' : 'Enregistrement… touche ⏹ pour arrêter') : mode === 'sr' ? `Touche le micro, puis dis ${long || es.includes(' ') ? 'la phrase' : 'le mot'}` : 'Touche le micro pour t\'enregistrer'}</p>`}
+      ${r && mode === 'sr' ? (r.none ? `<div class="feedback ko">Je n'ai rien entendu. Rapproche-toi du micro et réessaie.</div>`
+        : r.ok ? `<div class="feedback ok">${r.close ? 'Très bien ! 👍' : '¡Perfecto! 🎉'} On a entendu « ${esc(r.heard)} »</div>`
+        : `<div class="feedback ko">On a entendu « ${esc(r.heard || '…')} »</div><div class="tip warn"><b>💡</b>${esc(r.msg || m.tip)}</div>`) : ''}
+      ${r && r.url ? `<div class="row pr-listen"><button class="btn ghost" data-act="pr-play">▶ Ma voix</button>${hasTTS ? `<button class="btn ghost" data-act="pr-say">🔊 Le modèle</button>` : ''}</div>
+        ${r.self == null ? `<p class="hint">Ça ressemble au modèle ?</p>` : ''}` : ''}
+    </div>
+    <div class="actions">${
+      mode === 'listen' || done ? `<button class="btn primary big" data-act="pr-next">${p.i + 1 < m.items.length ? 'Suivant →' : 'Terminer'}</button>`
+      : r && r.url ? `<div class="row"><button class="btn ghost" data-act="pr-self" data-g="0">🔁 À retravailler</button><button class="btn primary" data-act="pr-self" data-g="1">👍 Ça ressemble</button></div>`
+      : r ? `<button class="btn ghost" data-act="pr-skip">Passer</button>` : ''}</div>
+  </div>`;
+}
+function pronMic() {
+  const p = pron; if (!p || p.i < 0) return;
+  if (pronMode() === 'sr') return p.listening ? (p.recog && p.recog.stop()) : startListening();
+  if (pronMode() === 'rec') return p.listening ? (p.rec && p.rec.stop()) : startRecording();
+}
+function startListening() {
+  const p = pron;
+  if (hasTTS) speechSynthesis.cancel();
+  let r;
+  try { r = new SR(); } catch (e) { srBroken = true; return startRecording(); }
+  r.lang = 'es-ES'; r.interimResults = false; r.maxAlternatives = 5; r.continuous = false;
+  let got = false;
+  r.onresult = e => {
+    got = true;
+    const alts = [...e.results[0]].map(a => a.transcript).filter(t => t && t.trim());
+    if (!alts.length) { got = false; return; }
+    const it = p.mod.items[p.i], res = judgeSpeech(it, alts, p.mod.strict);
+    p.attempt++;
+    if (res.ok) { if (p.attempt === 1 || !p.counted) p.ok++; p.counted = true; buzz(20); } else buzz([30, 40, 30]);
+    p.res = res;
+  };
+  r.onerror = e => {
+    if (e.error === 'not-allowed' || e.error === 'service-not-allowed' || e.error === 'audio-capture') {
+      srBroken = true;
+      toast(canRecord ? 'Reconnaissance vocale indisponible : passage en mode « écoute & compare »' : 'Micro indisponible : autorise-le dans les réglages');
+    }
+  };
+  r.onend = () => {
+    if (pron !== p) return;
+    p.listening = false; p.recog = null;
+    if (!got && !srBroken) p.res = { none: true };
+    renderPron();
+  };
+  p.recog = r; p.listening = true; p.res = null;
+  try { r.start(); } catch (e) { p.listening = false; srBroken = true; }
+  renderPron();
+}
+async function startRecording() {
+  const p = pron;
+  if (hasTTS) speechSynthesis.cancel();
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    if (pron !== p) { stream.getTracks().forEach(t => t.stop()); return; }
+    const rec = new MediaRecorder(stream), chunks = [];
+    rec.ondataavailable = e => e.data.size && chunks.push(e.data);
+    rec.onstop = () => {
+      stream.getTracks().forEach(t => t.stop());
+      if (pron !== p) return;
+      const blob = new Blob(chunks, { type: rec.mimeType || 'audio/mp4' });
+      p.listening = false; p.rec = null; p.stream = null;
+      p.res = { url: URL.createObjectURL(blob), self: null };
+      renderPron();
+      new Audio(p.res.url).play().catch(() => {});
+    };
+    p.rec = rec; p.stream = stream; p.listening = true; p.res = null;
+    rec.start();
+    const words = p.mod.items[p.i][0].split(' ').length;
+    setTimeout(() => { if (rec.state === 'recording') rec.stop(); }, Math.min(9000, 2500 + words * 600));
+    renderPron();
+  } catch (e) {
+    toast('Micro refusé : autorise-le dans les réglages du navigateur');
+  }
+}
+function pronNext() {
+  const p = pron; if (!p) return;
+  if (p.res && p.res.url) URL.revokeObjectURL(p.res.url);
+  if (pronMode() === 'listen' && p.i >= 0) p.ok++;
+  p.i++; p.attempt = 0; p.res = null; p.counted = false;
+  if (p.i < p.mod.items.length) return renderPron();
+  const m = p.mod, n = m.items.length, pct = Math.round(100 * p.ok / n);
+  const prev = (S.pron || {})[m.id];
+  S.pron[m.id] = { pct: Math.max(pct, prev ? prev.pct : 0), at: Date.now() };
+  const xp = 3 * p.ok; addXP(xp); bumpStreak(); save();
+  const badges = checkBadges();
+  const nxt = PRON[PRON.indexOf(m) + 1];
+  stopPron(); screen = 'gameEnd';
+  if (pct >= 80) setTimeout(confetti, 150);
+  app.innerHTML = `<div class="summary pop">
+    <div class="sum-emoji">${pct >= 80 ? '🎤' : pct >= 50 ? '👍' : '💪'}</div>
+    <h1>${m.icon} ${esc(m.name)}</h1>
+    <p class="hero-sub"><b>${p.ok}/${n}</b> réussis · <b>+${xp} XP</b></p>
+    <div class="advice"><b>📌 À retenir :</b> ${m.rule}</div>
+    ${badgeChips(badges)}
+    <div class="actions">
+      ${nxt ? `<button class="btn primary big" data-act="pr-open" data-id="${nxt.id}">Son suivant : ${nxt.icon} ${esc(nxt.name)}</button>` : ''}
+      <button class="btn ghost" data-act="pr-open" data-id="${m.id}">🔁 Recommencer</button>
+      <button class="btn ghost" data-act="pron">🗣️ Tous les sons</button>
+      <button class="btn ghost" data-act="home">Retour à l'accueil <kbd>Entrée</kbd></button>
+    </div>
+  </div>`;
+}
+
 /* ---------- Bilan ---------- */
 function tomorrowHTML() {
   const end = new Date(); end.setDate(end.getDate() + 1); end.setHours(23, 59, 59, 999);
@@ -1634,6 +1832,15 @@ const ACTIONS = {
   sort: startSort,
   diag: renderDiag,
   stories: renderStories,
+  pron: renderPronList,
+  'pr-open': el => openPron(el.dataset.id),
+  'pr-next': pronNext,
+  'pr-skip': pronNext,
+  'pr-mic': pronMic,
+  'pr-say': () => pron && pron.i >= 0 && speak(pron.mod.items[pron.i][0]),
+  'pr-slow': () => pron && pron.i >= 0 && speak(pron.mod.items[pron.i][0], 0.6),
+  'pr-play': () => pron && pron.res && pron.res.url && new Audio(pron.res.url).play().catch(() => {}),
+  'pr-self': el => { if (!pron || !pron.res) return; pron.res.self = +el.dataset.g; if (pron.res.self) pron.ok++; pronNext(); },
   story: el => openStory(el.dataset.id),
   'st-word': el => showGloss(el),
   'st-say': el => { if (story) { story.playing = false; sayLine(+el.dataset.l); } },
