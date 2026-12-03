@@ -1,0 +1,1175 @@
+(() => {
+'use strict';
+
+/* ---------- Utilitaires ---------- */
+const $ = (s, r = document) => r.querySelector(s);
+const app = $('#app');
+const modalRoot = $('#modal-root');
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const shuffle = a => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+const fold = s => s.normalize('NFD').replace(/[̀-ͯ]/g, '');
+const clean = s => s.toLowerCase().replace(/[¿?¡!.,;:«»"()…—]/g, ' ').replace(/\s+/g, ' ').trim();
+const ART = /^(el|la|los|las|un|una|unos|unas)\s+/;
+
+const reducedMotion = () => window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+const buzz = p => { try { if (navigator.vibrate) navigator.vibrate(p); } catch (e) { /* ignore */ } };
+function confetti() {
+  if (reducedMotion() || !document.body.appendChild) return;
+  const box = document.createElement('div');
+  box.className = 'confetti';
+  const colors = ['#c2410c', '#f2b705', '#15803d', '#1d4ed8', '#e05a1c', '#fbbf24'];
+  for (let i = 0; i < 70; i++) {
+    const s = document.createElement('i');
+    s.style.left = Math.random() * 100 + '%';
+    s.style.background = colors[i % colors.length];
+    s.style.animationDelay = Math.random() * 0.6 + 's';
+    s.style.animationDuration = 1.8 + Math.random() * 1.4 + 's';
+    s.style.transform = `rotate(${Math.random() * 360}deg)`;
+    box.appendChild(s);
+  }
+  document.body.appendChild(box);
+  setTimeout(() => box.remove(), 3600);
+}
+function toast(msg) {
+  const t = $('#toast');
+  t.textContent = msg; t.classList.add('show');
+  clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove('show'), 2400);
+}
+
+/* ---------- Niveaux & cartes ---------- */
+const LEVELS = [
+  { id: 'A1', name: 'Débutant', desc: 'Se présenter, commander, s\'orienter' },
+  { id: 'A2', name: 'Élémentaire', desc: 'Le passé, les goûts, la vie quotidienne' },
+  { id: 'B1', name: 'Intermédiaire', desc: 'Subjonctif, futur, donner son avis' },
+  { id: 'B2', name: 'Avancé', desc: 'Nuances, idiomes, débattre' },
+  { id: 'C1', name: 'Autonome', desc: 'Presse, registres, littérature' },
+  { id: 'C2', name: 'Maîtrise', desc: 'Comme un natif' }
+];
+
+const CARDS = {}, TOPICS = {};
+for (const [lvl, deck] of Object.entries(window.DECKS || {})) {
+  TOPICS[lvl] = deck.topics.map(t => ({
+    id: t.id, name: t.name, icon: t.icon,
+    ids: t.cards.map(c => {
+      const id = `${lvl}:${t.id}:${c[0]}`;
+      const base = { id, level: lvl, topic: t.id };
+      CARDS[id] = t.type === 'pattern'
+        ? { ...base, fr: c[0], es: c[1], examples: c[2], ex: '', exFr: '', note: c[3] || '', kind: 'pattern' }
+        : Array.isArray(c[2])
+        ? { ...base, es: c[0], fr: c[1], forms: c[2], ex: '', exFr: '', note: c[3] || '', kind: 'conj', tense: t.tense || 'au présent', persons: t.persons || null }
+        : { ...base, es: c[0], fr: c[1], ex: c[2] || '', exFr: c[3] || '', note: c[4] || '', trap: c[5] || '' };
+      return id;
+    })
+  }));
+}
+const scopeIds = (lvl, topicId) => (TOPICS[lvl] || []).filter(t => !topicId || t.id === topicId).flatMap(t => t.ids);
+const topicOf = id => (TOPICS[CARDS[id].level] || []).find(t => t.id === CARDS[id].topic);
+
+/* ---------- Sauvegarde ---------- */
+const KEY = 'vamos.v1';
+const defaults = () => ({
+  cards: {}, xp: 0, level: 'A1',
+  streak: { count: 0, last: null },
+  days: {},
+  badges: {}, best: { speed: 0 }, placement: null,
+  settings: { newPerDay: 10, autoAudio: true, rate: 0.9, goal: 50, theme: 'auto' }
+});
+function load() {
+  try {
+    const raw = localStorage.getItem(KEY);
+    if (raw) { const d = JSON.parse(raw); const def = defaults(); return { ...def, ...d, settings: { ...def.settings, ...d.settings } }; }
+  } catch (e) { /* stockage indisponible */ }
+  return defaults();
+}
+let S = load();
+function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { /* ignore */ } }
+
+const dayKey = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const yesterdayKey = () => { const d = new Date(); d.setDate(d.getDate() - 1); return dayKey(d); };
+function today() { const k = dayKey(); return S.days[k] || (S.days[k] = { reviews: 0, correct: 0, new: 0, xp: 0 }); }
+function bumpStreak() {
+  const k = dayKey();
+  if (S.streak.last === k) return;
+  S.streak.count = S.streak.last === yesterdayKey() ? S.streak.count + 1 : 1;
+  S.streak.last = k;
+}
+const streakNow = () => (S.streak.last === dayKey() || S.streak.last === yesterdayKey()) ? S.streak.count : 0;
+
+function levelStats(lvl, topicId) {
+  const now = Date.now();
+  let due = 0, seen = 0, mastered = 0, fresh = 0;
+  const ids = scopeIds(lvl, topicId);
+  for (const id of ids) {
+    const c = S.cards[id];
+    if (!c) { fresh++; continue; }
+    seen++;
+    if (c.due <= now) due++;
+    if (c.s >= 21) mastered++;
+  }
+  return { total: ids.length, due, seen, mastered, fresh };
+}
+const newLeftToday = () => Math.max(0, S.settings.newPerDay - today().new);
+
+/* ---------- Progression du joueur ---------- */
+const TITLES = ['Turista', 'Viajero', 'Aprendiz', 'Estudiante', 'Conversador', 'Explorador', 'Hablante', 'Experto', 'Maestro', 'Nativo de honor'];
+function playerLevel(xp = S.xp) {
+  const n = Math.floor(Math.sqrt(xp / 30)) + 1, cur = 30 * (n - 1) ** 2, nxt = 30 * n ** 2;
+  return { n, title: TITLES[Math.min(TITLES.length - 1, Math.floor((n - 1) / 2))], pct: (xp - cur) / (nxt - cur), toNext: nxt - xp };
+}
+function addXP(n) {
+  const t = today(), before = t.xp;
+  S.xp += n; t.xp += n;
+  if (before < S.settings.goal && t.xp >= S.settings.goal) toast('🎯 Objectif du jour atteint ! ¡Olé!');
+}
+// Part estimée des mots d'une conversation courante couverte par le vocabulaire connu (courbe de fréquence de l'espagnol).
+const COVERAGE = [[0, 0], [100, 45], [300, 60], [500, 68], [1000, 78], [2000, 86], [3000, 90], [5000, 94], [10000, 97]];
+const knownWords = () => Object.entries(S.cards).filter(([id, c]) => CARDS[id] && !CARDS[id].kind && c.s >= 3 && (c.reps >= 2 || c.sorted)).length;
+function coverage(n = knownWords()) {
+  for (let i = 1; i < COVERAGE.length; i++) {
+    const [x0, y0] = COVERAGE[i - 1], [x1, y1] = COVERAGE[i];
+    if (n <= x1) return Math.round(y0 + (y1 - y0) * (n - x0) / (x1 - x0));
+  }
+  return 97;
+}
+
+const BADGES = [
+  { id: 'first', icon: '👣', name: 'Premiers pas', desc: 'Terminer une première séance' },
+  { id: 'streak3', icon: '🔥', name: 'En feu', desc: '3 jours de suite' },
+  { id: 'streak7', icon: '📆', name: 'Une semaine', desc: '7 jours de suite' },
+  { id: 'streak30', icon: '🏅', name: 'Inarrêtable', desc: '30 jours de suite' },
+  { id: 'words50', icon: '🌱', name: '50 mots', desc: 'Découvrir 50 mots' },
+  { id: 'words150', icon: '🌿', name: '150 mots', desc: 'Découvrir 150 mots' },
+  { id: 'words300', icon: '🌳', name: '300 mots', desc: 'Découvrir 300 mots' },
+  { id: 'master50', icon: '🧠', name: 'Mémoire d\'éléphant', desc: '50 mots maîtrisés (révision à 3 semaines et plus)' },
+  { id: 'perfect', icon: '💯', name: 'Sans faute', desc: 'Une séance de 10 réponses ou plus à 100 %' },
+  { id: 'goal', icon: '🎯', name: 'Objectif atteint', desc: 'Atteindre son objectif du jour' },
+  { id: 'conj', icon: '🔁', name: 'Conjugueur', desc: 'Découvrir les 18 verbes' },
+  { id: 'bridges', icon: '🌉', name: 'Bâtisseur de ponts', desc: 'Découvrir les 13 règles FR → ES' },
+  { id: 'traps', icon: '🕵️', name: 'Détective', desc: 'Découvrir tous les faux amis' },
+  { id: 'speed20', icon: '⚡', name: 'Éclair', desc: '20 points en Contrarreloj' },
+  { id: 'test', icon: '🧭', name: 'Boussole', desc: 'Passer le test de niveau' }
+];
+const topicDone = topicId => Object.values(TOPICS).flat().filter(t => t.id === topicId).every(t => t.ids.every(id => S.cards[id]));
+function checkBadges(ctx = {}) {
+  const words = Object.keys(S.cards).filter(id => CARDS[id] && !CARDS[id].kind).length;
+  const mastered = Object.values(S.cards).filter(c => c.s >= 21).length;
+  const st = streakNow();
+  const rules = {
+    first: ctx.session, perfect: ctx.perfect,
+    streak3: st >= 3, streak7: st >= 7, streak30: st >= 30,
+    words50: words >= 50, words150: words >= 150, words300: words >= 300, master50: mastered >= 50,
+    goal: today().xp >= S.settings.goal,
+    conj: topicDone('conjugacion'), bridges: topicDone('patrones'), traps: topicDone('falsos'),
+    speed20: S.best.speed >= 20, test: !!S.placement
+  };
+  const fresh = BADGES.filter(b => rules[b.id] && !S.badges[b.id]);
+  for (const b of fresh) S.badges[b.id] = Date.now();
+  if (fresh.length) { save(); toast(`🏅 Nouveau badge : ${fresh[0].icon} ${fresh[0].name}${fresh.length > 1 ? ` (+${fresh.length - 1})` : ''}`); }
+  return fresh;
+}
+const badgeChips = list => list.length ? `<div class="new-badges">${list.map(b => `<span class="badge-chip">${b.icon} ${esc(b.name)}</span>`).join('')}</div>` : '';
+
+/* ---------- Audio (synthèse vocale) ---------- */
+let voice = null;
+function pickVoice() {
+  const vs = speechSynthesis.getVoices().filter(v => /^es[-_]ES/i.test(v.lang));
+  const all = vs.length ? vs : speechSynthesis.getVoices().filter(v => /^es/i.test(v.lang));
+  voice = all.find(v => /premium|enhanced|mónica|monica|google/i.test(v.name)) || all[0] || null;
+}
+const hasTTS = 'speechSynthesis' in window;
+if (hasTTS) { pickVoice(); speechSynthesis.onvoiceschanged = pickVoice; }
+function speak(text, rate) {
+  if (!hasTTS) return;
+  speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(text.replace(/\s*\/\s*/g, ', ').replace(/—/g, ''));
+  u.lang = 'es-ES'; if (voice) u.voice = voice; u.rate = rate || S.settings.rate;
+  speechSynthesis.speak(u);
+}
+
+/* ---------- Vérification des réponses écrites ---------- */
+function lev(a, b) {
+  const m = a.length, n = b.length; if (!m) return n; if (!n) return m;
+  let prev = Array.from({ length: n + 1 }, (_, j) => j);
+  for (let i = 1; i <= m; i++) {
+    const cur = [i];
+    for (let j = 1; j <= n; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    prev = cur;
+  }
+  return prev[n];
+}
+const RANK = { exact: 5, accent: 4, article: 3, typo: 2, gender: 1, wrong: 0 };
+function compare(inp, a) {
+  if (inp === a) return 'exact';
+  if (fold(inp) === fold(a)) return 'accent';
+  const aArt = a.match(ART), iArt = inp.match(ART);
+  const aCore = fold(a.replace(ART, '')), iCore = fold(inp.replace(ART, ''));
+  if (aArt && !iArt && iCore === aCore) return 'article';
+  if (aArt && iArt && aArt[1] !== iArt[1] && iCore === aCore) return 'gender';
+  if (aCore.length >= 4 && lev(iCore, aCore) <= 1) return 'typo';
+  return 'wrong';
+}
+function checkAnswer(input, answer) {
+  const inp = clean(input);
+  if (!inp) return 'wrong';
+  let best = 'wrong';
+  for (const a of answer.split('/').map(clean)) { const r = compare(inp, a); if (RANK[r] > RANK[best]) best = r; }
+  return best;
+}
+const KIND_GRADE = { exact: 3, accent: 2, article: 2, typo: 2, gender: 1, wrong: 1 };
+const FEEDBACK = {
+  exact: () => '¡Perfecto! 🎉',
+  accent: x => `Presque ! Attention aux accents : <b>${esc(x)}</b>`,
+  article: x => `Bien ! N'oublie pas l'article : <b>${esc(x)}</b>`,
+  typo: x => `Presque — petite faute : <b>${esc(x)}</b>`,
+  gender: x => `Attention au genre ! On dit <b>${esc(x)}</b>`,
+  wrong: x => `La bonne réponse : <b>${esc(x)}</b>`
+};
+// Conjugaison : seules les formes exactes (ou à un accent près) comptent — « habla » ≠ « hablas ».
+const conjKind = (input, form) => { const k = compare(clean(input), clean(form)); return k === 'exact' || k === 'accent' ? k : 'wrong'; };
+const PERSONS = ['yo', 'tú', 'él / ella / usted', 'nosotros', 'vosotros', 'ellos / ellas / ustedes'];
+const PERSONS_SHORT = ['yo', 'tú', 'él', 'nosotros', 'vosotros', 'ellos'];
+
+/* ---------- Fragments HTML ---------- */
+// Trouve le mot de la carte dans la phrase d'exemple (sans article, insensible aux accents).
+function findWord(ex, es) {
+  const core = fold(clean(es.split('/')[0]).replace(ART, ''));
+  if (core.length < 2) return null;
+  const hay = fold(ex.toLowerCase());
+  let i = hay.indexOf(core);
+  while (i >= 0) {
+    const before = hay[i - 1], after = hay[i + core.length];
+    if (!(before && /\p{L}/u.test(before)) && !(after && /\p{L}/u.test(after))) return { i, len: core.length };
+    i = hay.indexOf(core, i + 1);
+  }
+  return null;
+}
+function highlight(ex, es) {
+  const f = findWord(ex, es);
+  if (!f || f.len < 3) return esc(ex);
+  return esc(ex.slice(0, f.i)) + '<mark>' + esc(ex.slice(f.i, f.i + f.len)) + '</mark>' + esc(ex.slice(f.i + f.len));
+}
+function clozeOf(c) {
+  if (c.kind === 'conj' || !c.ex) return null;
+  const f = findWord(c.ex, c.es);
+  return f ? { before: c.ex.slice(0, f.i), answer: c.ex.slice(f.i, f.i + f.len), after: c.ex.slice(f.i + f.len) } : null;
+}
+// Une forme null = personne absente (ex. pas de « yo » à l'impératif) ; une table peut renommer les personnes.
+const personLabel = (c, i) => (c.persons && c.persons[i]) || PERSONS[i];
+const conjRows = c => c.forms.map((f, i) => [f, i]).filter(([f]) => f != null);
+const conjSpeech = c => conjRows(c).map(([f, i]) => c.persons ? f : `${PERSONS_SHORT[i]} ${f}`).join(', ');
+const conjTable = c => `<table class="conj">${conjRows(c).map(([f, i]) => `<tr><th>${personLabel(c, i)}</th><td>${esc(f)}</td></tr>`).join('')}</table>
+  ${hasTTS ? `<button class="btn ghost" data-act="say" data-t="${esc(conjSpeech(c))}">🔊 Écouter la conjugaison</button>` : ''}`;
+const accentsHTML = () => `<div class="accents">${['á', 'é', 'í', 'ó', 'ú', 'ñ', 'ü', '¿', '¡'].map(ch => `<button class="acc" data-act="ins" data-ch="${ch}" tabindex="-1">${ch}</button>`).join('')}</div>`;
+const answerInput = cur => `<input id="answer" class="answer ${cur.phase === 'answered' ? 'k-' + cur.kind : ''}" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"
+  placeholder="Ta réponse…" value="${esc(cur.input || '')}" ${cur.phase === 'answered' ? 'disabled' : ''} aria-label="Réponse en espagnol">`;
+const typedActions = (cur, expected) => cur.phase === 'answered'
+  ? `<div class="feedback ${cur.g >= 2 ? 'ok' : 'ko'}">${FEEDBACK[cur.kind](expected)}</div>
+     <button class="btn primary big" data-act="continue">Continuer <kbd>Entrée</kbd></button>`
+  : `<div class="row"><button class="btn ghost" data-act="dunno">Je ne sais pas</button>
+     <button class="btn primary" data-act="check">Vérifier <kbd>Entrée</kbd></button></div>`;
+const audioBtn = (text, cls = '') => hasTTS ? `<button class="audio ${cls}" data-act="say" data-t="${esc(text)}" aria-label="Écouter">🔊</button>` : '';
+const wordHTML = es => `<div class="word"><span>${esc(es)}</span>${audioBtn(es)}</div>`;
+const exHTML = c => c.ex ? `<div class="example"><div class="ex-es">${highlight(c.ex, c.es)} ${audioBtn(c.ex, 'sm')}</div><div class="ex-fr">${esc(c.exFr)}</div></div>` : '';
+const tipHTML = c => {
+  if (!c.note) return '';
+  const warn = /^Faux ami/.test(c.note);
+  return `<div class="tip ${warn ? 'warn' : ''}"><b>${warn ? '⚠️ Piège' : '💡 Astuce'}</b> ${esc(c.note)}</div>`;
+};
+// Genre : « el / la » + nom. Un piège = genre différent du français (la leche / le lait).
+function genderInfo(c) {
+  if (c.kind || c.es.includes('/') || c.es === 'el agua') return null;
+  const m = c.es.match(/^(el|la)\s+(.+)$/);
+  return m ? { art: m[1], core: m[2] } : null;
+}
+function genderTrap(c) {
+  const g = genderInfo(c), f = c.fr.match(/^(le|la)\s/);
+  return !!(g && f && (f[1] === 'le') !== (g.art === 'el'));
+}
+const genderTip = c => genderTrap(c) && !/masculin|féminin/i.test(c.note)
+  ? `<div class="tip gender"><b>🔀 Genre</b> ${genderInfo(c).art === 'el' ? 'Masculin' : 'Féminin'} en espagnol, ${genderInfo(c).art === 'el' ? 'féminin' : 'masculin'} en français !</div>` : '';
+const patternRule = c => `<div class="rule"><span class="rule-fr">${esc(c.fr)}</span><span class="rule-arrow">→</span><span class="rule-es">${esc(c.es)}</span></div>`;
+const patternPairs = (c, skip) => `<div class="pairs">${c.examples.map((p, i) => [p, i]).filter(([, i]) => i !== skip).slice(0, 6).map(([[f, e]]) =>
+  `<button class="pair" data-act="say" data-t="${esc(e)}"><span>${esc(f)}</span><b>${esc(e)}</b></button>`).join('')}</div>`;
+const tagHTML = (c, label) => { const t = topicOf(c.id); return `<div class="tag">${label ? `<span class="tag-mode">${label}</span>` : ''}<span>${t ? t.icon + ' ' + esc(t.name) : ''}</span></div>`; };
+
+/* ---------- Accueil ---------- */
+let screen = 'home', sess = null;
+
+function renderHome() {
+  stopGame();
+  screen = 'home'; sess = null;
+  const pl = playerLevel(), goal = S.settings.goal, goalPct = Math.min(100, Math.round(100 * today().xp / goal));
+  const isNewUser = !Object.keys(S.cards).length && !S.placement;
+  const lvl = TOPICS[S.level] ? S.level : 'A1';
+  const st = levelStats(lvl), t = today();
+  const newLeft = Math.min(st.fresh, newLeftToday());
+  const todo = st.due + newLeft;
+  const mins = Math.max(1, Math.round((st.due * 10 + newLeft * 30) / 60));
+  const allCards = Object.values(S.cards);
+  const mastered = allCards.filter(c => c.s >= 21).length;
+  const acc = t.reviews ? Math.round(100 * t.correct / t.reviews) + '%' : '—';
+
+  app.innerHTML = `
+  <header class="topbar">
+    <div class="brand">¡Vamos!<small>L'espagnol pour francophones</small></div>
+    <div class="pills">
+      <span class="pill" title="Série de jours">🔥 ${streakNow()}</span>
+      <span class="pill" title="Points d'expérience">⭐ ${S.xp}</span>
+      <button class="icon-btn" data-act="settings" aria-label="Réglages">⚙️</button>
+    </div>
+  </header>
+
+  <section class="player">
+    <div class="ring ${goalPct >= 100 ? 'done' : ''}" style="--p:${goalPct}" title="Objectif du jour">
+      <span><b>${goalPct >= 100 ? '🎯' : today().xp}</b><small>${goalPct >= 100 ? 'objectif atteint' : `/ ${goal} XP`}</small></span>
+    </div>
+    <div class="p-main">
+      <div class="p-title">Nv ${pl.n} · <b>${pl.title}</b></div>
+      <div class="p-bar"><i style="width:${Math.round(100 * pl.pct)}%"></i></div>
+      <div class="p-sub">${pl.toNext} XP avant le niveau ${pl.n + 1}</div>
+      <div class="p-cov">Tu comprends ≈ <b>${coverage()} %</b> des mots d'une conversation courante <span class="muted">(estimation)</span></div>
+    </div>
+  </section>
+
+  <section class="hero">
+    <div class="hero-head"><span class="badge">${lvl}</span><h1>${todo ? '¡Hola! Ta séance du jour' : '¡Todo listo! ✨'}</h1></div>
+    ${todo ? `
+      <p class="hero-sub"><b>${st.due}</b> à réviser · <b>${newLeft}</b> nouveaux mots · ≈ ${mins} min</p>
+      <button class="btn primary big" data-act="start">Commencer la séance →</button>
+      ${isNewUser ? `<button class="link-btn" data-act="placement">Pas débutant ? Fais d'abord le test de niveau (3 min) →</button>` : ''}`
+    : `
+      <p class="hero-sub">Tout est révisé pour aujourd'hui. Ta mémoire consolide pendant que tu dors 😴</p>
+      ${st.fresh ? `<button class="btn ghost big" data-act="more">Apprendre 5 mots de plus</button>` : ''}`}
+  </section>
+
+  <section class="stats">
+    <div class="stat"><b>${allCards.length}</b><span>mots vus</span></div>
+    <div class="stat"><b>${mastered}</b><span>maîtrisés</span></div>
+    <div class="stat"><b>${acc}</b><span>réussite du jour</span></div>
+    <div class="stat"><b>${streakNow()}</b><span>jours de suite</span></div>
+  </section>
+
+  <section>
+    <h2>Modes de jeu</h2>
+    <div class="games">
+      <button class="game" data-act="speed"><span class="g-icon">⚡</span><b>Contrarreloj</b><span>60 secondes, un max de mots. Record : ${S.best.speed}</span></button>
+      <button class="game" data-act="placement"><span class="g-icon">🧭</span><b>Test de niveau</b><span>${S.placement ? `Dernier résultat : ${S.placement.level || 'Débutant'}` : '3 minutes pour situer ton niveau'}</span></button>
+      <button class="game" data-act="sort"><span class="g-icon">🧹</span><b>Tri rapide</b><span>Déjà des bases ? Marque les mots que tu connais.</span></button>
+    </div>
+  </section>
+
+  ${weekHTML()}
+
+  <section>
+    <h2>Niveaux</h2>
+    <div class="levels">${LEVELS.map(l => {
+      const has = !!TOPICS[l.id], s = has ? levelStats(l.id) : null;
+      const p = has ? Math.round(100 * s.seen / s.total) : 0;
+      return `<button class="level ${l.id === lvl ? 'active' : ''} ${has ? '' : 'locked'}" ${has ? `data-act="level" data-id="${l.id}"` : 'disabled'}>
+        <span class="l-id">${l.id}</span>
+        <span class="l-name">${l.name}</span>
+        <span class="l-desc">${esc(l.desc)}</span>
+        ${has ? `<span class="l-bar"><i style="width:${p}%"></i></span><span class="l-count">${s.seen} / ${s.total} mots</span>` : `<span class="l-soon">Bientôt</span>`}
+      </button>`;
+    }).join('')}</div>
+  </section>
+
+  <section>
+    <h2>Thèmes ${lvl}</h2>
+    <div class="topics">${(TOPICS[lvl] || []).map(tp => {
+      const s = levelStats(lvl, tp.id), p = Math.round(100 * s.seen / s.total);
+      return `<button class="topic" data-act="topic" data-id="${tp.id}">
+        <span class="t-icon">${tp.icon}</span>
+        <span class="t-main"><span class="t-name">${esc(tp.name)}</span><span class="t-bar"><i style="width:${p}%"></i></span></span>
+        <span class="t-meta">${s.due ? `<b class="due" title="à réviser">${s.due}</b>` : ''}<span>${s.seen}/${s.total}</span></span>
+      </button>`;
+    }).join('')}</div>
+  </section>
+
+  <section>
+    <h2>Badges · ${Object.keys(S.badges).length} / ${BADGES.length}</h2>
+    <div class="badges">${BADGES.map(b => `<div class="bdg ${S.badges[b.id] ? 'got' : ''}" title="${esc(b.desc)}"><span>${b.icon}</span><b>${esc(b.name)}</b><small>${esc(b.desc)}</small></div>`).join('')}</div>
+  </section>
+
+  <details class="method">
+    <summary>Comment fonctionne la méthode ?</summary>
+    <ul>
+      <li><b>Répétition espacée (FSRS).</b> Chaque mot revient juste avant que tu l'oublies : 10 min, 1 jour, 4 jours, 2 semaines… Tu révises moins, tu retiens plus.</li>
+      <li><b>Rappel actif.</b> On commence par reconnaître le mot, puis on doit s'en souvenir, et enfin l'écrire soi-même en espagnol.</li>
+      <li><b>Contexte & oreille.</b> Phrases à compléter, dictées et tableaux de conjugaison : le mot s'ancre dans une vraie phrase et dans un vrai son.</li>
+      <li><b>Apprentissage entrelacé.</b> Les nouveaux mots alternent entre plusieurs thèmes : le cerveau retient mieux ce qui est mélangé.</li>
+      <li><b>Mots fréquents d'abord.</b> Les 1 000 mots les plus courants couvrent environ 85 % de la langue parlée.</li>
+      <li><b>Pensé pour les francophones.</b> 13 « ponts » FR → ES (-tion → -ción, -té → -dad…) qui débloquent des milliers de mots, des exercices sur les genres piégeux (la leche, el color) et 32 faux amis où le sens trompeur est toujours proposé comme piège.</li>
+      <li><b>15 minutes par jour.</b> La régularité bat l'intensité : garde ta série 🔥 !</li>
+    </ul>
+  </details>
+  <footer class="foot">Raccourcis : <kbd>Espace</kbd> retourner · <kbd>1</kbd>–<kbd>4</kbd> répondre · <kbd>Entrée</kbd> continuer · <kbd>Échap</kbd> quitter</footer>`;
+}
+
+function weekHTML() {
+  const days = [];
+  for (let i = 6; i >= 0; i--) {
+    const d = new Date(); d.setDate(d.getDate() - i);
+    days.push({ label: 'DLMMJVS'[d.getDay()], n: (S.days[dayKey(d)] || {}).reviews || 0, today: i === 0 });
+  }
+  const max = Math.max(20, ...days.map(d => d.n));
+  return `<section class="week"><h2>7 derniers jours</h2><div class="bars">${days.map(d =>
+    `<div class="bar ${d.today ? 'today' : ''}" title="${d.n} cartes"><em>${d.n || ''}</em><div class="track"><div class="fill" style="height:${Math.round(100 * d.n / max)}%"></div></div><span>${d.label}</span></div>`
+  ).join('')}</div></section>`;
+}
+
+/* ---------- Séance ---------- */
+// Le type d'exercice dépend de la solidité du souvenir : reconnaître → se rappeler → écouter → produire.
+function pickMode(id) {
+  const card = CARDS[id], c = S.cards[id];
+  if (card.kind) return card.kind; // conj / pattern
+  const g = genderInfo(card);
+  const gProb = !g ? 0 : card.topic === 'generos' ? 0.5 : genderTrap(card) ? 0.3 : 0.1;
+  if (!c || c.s < 2 || c.lastGrade === 1) return card.topic === 'generos' && Math.random() < 0.6 ? 'gender' : 'choice';
+  if (Math.random() < gProb) return 'gender';
+  const r = Math.random();
+  // Proverbes et longues expressions : on ne demande pas de les écrire ou de les dicter en entier.
+  const long = card.es.split(/\s+/).length > 4;
+  if (long) return clozeOf(card) && c.s >= 7 && r < 0.5 ? 'cloze' : r < 0.7 ? 'flip' : 'choice';
+  if (c.s < 7) return r < 0.5 ? 'flip' : r < 0.7 ? 'choice' : hasTTS ? 'listen' : 'flip';
+  if (r < 0.35) return 'type';
+  if (r < 0.7) return clozeOf(card) ? 'cloze' : 'type';
+  if (r < 0.85 && hasTTS) return 'listen';
+  return 'flip';
+}
+const testMode = id => CARDS[id].kind || (CARDS[id].topic === 'generos' ? 'gender' : 'choice');
+const INPUT_MODES = ['type', 'listen', 'cloze', 'conj', 'pattern'];
+
+// Nouveaux mots : on alterne entre 3 thèmes à la fois (apprentissage entrelacé).
+function pickNew(lvl, topicId, n) {
+  const lists = (TOPICS[lvl] || []).filter(t => !topicId || t.id === topicId)
+    .map(t => t.ids.filter(id => !S.cards[id])).filter(a => a.length);
+  const active = lists.splice(0, 3), out = [];
+  while (out.length < n && active.length) {
+    for (const a of active) if (out.length < n && a.length) out.push(a.shift());
+    for (let i = active.length - 1; i >= 0; i--) if (!active[i].length) active.splice(i, 1);
+    while (active.length < 3 && lists.length) active.push(lists.shift());
+  }
+  return out;
+}
+
+function startSession(lvl, topicId, extraNew = 0) {
+  const now = Date.now();
+  const ids = scopeIds(lvl, topicId);
+  const due = shuffle(ids.filter(id => S.cards[id] && S.cards[id].due <= now)).slice(0, 80);
+  let nNew = newLeftToday() + extraNew;
+  if (topicId && nNew === 0 && !due.length) nNew = 5;
+  const fresh = pickNew(lvl, topicId, nNew);
+
+  const queue = [];
+  let di = 0;
+  for (const id of fresh) {
+    queue.push({ id, mode: 'intro' });
+    for (let k = 0; k < 2 && di < due.length; k++) { const d = due[di++]; queue.push({ id: d, mode: pickMode(d) }); }
+  }
+  while (di < due.length) { const d = due[di++]; queue.push({ id: d, mode: pickMode(d) }); }
+
+  if (!queue.length) { toast('Rien à réviser ici pour le moment ✨'); return; }
+  sess = { lvl, topicId, queue, total: queue.length + fresh.length, startXp: S.xp, done: 0, graded: 0, correct: 0, xp: 0, newLearned: 0, retries: {} };
+  screen = 'study';
+  nextCard();
+}
+
+function nextCard() {
+  if (!sess.queue.length) return renderSummary();
+  const item = sess.queue.shift();
+  const cur = sess.cur = { ...item, phase: 'question' };
+  if (cur.mode === 'choice') cur.options = buildOptions(cur.id);
+  if (cur.mode === 'cloze') { cur.cloze = clozeOf(CARDS[cur.id]); if (!cur.cloze) cur.mode = 'type'; }
+  if (cur.mode === 'pattern') {
+    // De préférence un exemple que l'intro n'a pas montré (les 6 premiers).
+    const n = CARDS[cur.id].examples.length, unseen = n > 6 && Math.random() < 0.7;
+    cur.pi = unseen ? 6 + Math.floor(Math.random() * (n - 6)) : Math.floor(Math.random() * n);
+  }
+  if (cur.mode === 'gender' && !genderInfo(CARDS[cur.id])) { cur.mode = 'choice'; cur.options = buildOptions(cur.id); }
+  renderStudy(true);
+}
+
+// 3 distracteurs du même thème ; pour un faux ami, le sens piège est toujours proposé.
+function buildOptions(id) {
+  const c = CARDS[id];
+  const seen = new Set([c.fr]);
+  const pick = list => shuffle(list.filter(x => x !== id && !CARDS[x].kind).map(x => CARDS[x].fr)).filter(f => !seen.has(f) && seen.add(f));
+  let opts = c.trap ? [c.trap] : [];
+  if (c.trap) seen.add(c.trap);
+  opts = opts.concat(pick(topicOf(id).ids)).slice(0, 3);
+  if (opts.length < 3) opts = opts.concat(pick(scopeIds(c.level)).slice(0, 3 - opts.length));
+  return shuffle([c.fr, ...opts]);
+}
+
+function applyGrade(id, g) {
+  const prev = S.cards[id], isNew = !prev, now = Date.now();
+  const next = FSRS.next(prev, g, now);
+  if (isNew && g > 1) next.due = Math.min(next.due, now + FSRS.DAY); // 1re révision le lendemain
+  S.cards[id] = next;
+  const t = today();
+  t.reviews++; if (g >= 2) t.correct++;
+  if (isNew) { t.new++; sess.newLearned++; }
+  const xp = [0, 2, 6, 10, 12][g] * (CARDS[id].kind === 'conj' ? 2 : 1);
+  addXP(xp); sess.xp += xp;
+  sess.graded++; if (g >= 2) sess.correct++;
+  bumpStreak(); save();
+  if (g === 1) buzz([30, 40, 30]);
+  if (g === 1 && (sess.retries[id] = (sess.retries[id] || 0) + 1) <= 3) {
+    sess.queue.splice(Math.min(3, sess.queue.length), 0, { id, mode: testMode(id) });
+    sess.total++;
+  }
+}
+
+function renderStudy(fresh) {
+  const cur = sess.cur, c = CARDS[cur.id];
+  const pct = Math.round(100 * sess.done / Math.max(1, sess.total));
+  const body = { intro: introHTML, choice: choiceHTML, flip: flipHTML, type: typeHTML, listen: listenHTML, cloze: clozeHTML, conj: conjHTML, pattern: patternHTML, gender: genderHTML }[cur.mode](c, cur);
+  app.innerHTML = `<div class="study">
+    <div class="study-top">
+      <button class="icon-btn" data-act="quit" aria-label="Quitter">✕</button>
+      <div class="progress" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100"><div style="width:${pct}%"></div></div>
+      <span class="pill xp">+${sess.xp} XP</span>
+    </div>
+    ${body}
+  </div>`;
+  // L'animation d'entrée ne joue que pour une nouvelle carte ; la carte retournée pivote.
+  if (!fresh) { const cd = $('.card'); if (cd) { cd.classList.remove('pop'); if (cur.mode === 'flip') cd.classList.add('flip-in'); } }
+  if (cur.phase === 'question') { const inp = $('#answer') || $('.conj-in'); if (inp) inp.focus(); }
+  if (S.settings.autoAudio || cur.mode === 'listen') {
+    const answered = cur.phase === 'answered';
+    const silentIntro = cur.mode === 'intro' && c.kind === 'pattern';
+    if (fresh && !silentIntro && !['type', 'cloze', 'conj', 'pattern', 'gender'].includes(cur.mode)) speak(c.es);
+    else if (answered && ['type', 'listen', 'gender'].includes(cur.mode)) speak(c.es);
+    else if (answered && cur.mode === 'cloze') speak(c.ex);
+    else if (answered && cur.mode === 'pattern') speak(c.examples[cur.pi][1]);
+  }
+}
+
+function introHTML(c) {
+  if (c.kind === 'pattern') return `<div class="card pop">
+    ${tagHTML(c, 'Nouvelle règle')}
+    ${patternRule(c)}
+    <p class="hint">Une règle = des centaines de mots que tu connais déjà. Touche un mot pour l'écouter.</p>
+    ${patternPairs(c, -1)}${tipHTML(c)}
+  </div>
+  <div class="actions"><button class="btn primary big" data-act="continue">Compris ! <kbd>Espace</kbd></button></div>`;
+  return `<div class="card pop">
+    ${tagHTML(c, c.kind === 'conj' ? 'Nouveau verbe · ' + c.tense : c.trap ? 'Faux ami' : 'Nouveau mot')}
+    ${wordHTML(c.es)}
+    <div class="trans">${esc(c.fr)}</div>
+    ${c.trap ? `<div class="trap-line">❌ ne veut pas dire « ${esc(c.trap)} »</div>` : ''}
+    ${c.kind === 'conj' ? conjTable(c) : exHTML(c)}${genderTip(c)}${tipHTML(c)}
+  </div>
+  <div class="actions"><button class="btn primary big" data-act="continue">Compris ! <kbd>Espace</kbd></button></div>`;
+}
+
+function patternHTML(c, cur) {
+  const ans = cur.phase === 'answered', [fr, es] = c.examples[cur.pi];
+  return `<div class="card pop">
+    ${tagHTML(c, 'Applique la règle')}
+    ${patternRule(c)}
+    <div class="prompt-fr">${esc(fr)}</div>
+    ${answerInput(cur)}
+    ${ans ? `<div class="reveal">${wordHTML(es)}${patternPairs(c, cur.pi)}${tipHTML(c)}</div>` : accentsHTML()}
+  </div>
+  <div class="actions">${typedActions(cur, es)}</div>`;
+}
+
+function genderHTML(c, cur) {
+  const ans = cur.phase === 'answered', g = genderInfo(c);
+  return `<div class="card pop">
+    ${tagHTML(c, 'Masculin ou féminin ?')}
+    <div class="word"><span>${ans ? esc(c.es) : '<i class="blank-art">…</i> ' + esc(g.core)}</span>${ans ? audioBtn(c.es) : ''}</div>
+    <div class="trans">${esc(c.fr)}</div>
+    <div class="genders">${['el', 'la'].map((a, i) => {
+      let cls = '';
+      if (ans) cls = a === g.art ? 'right' : a === cur.picked ? 'wrong' : 'dim';
+      return `<button class="option gbtn ${cls}" data-act="gender" data-a="${a}" ${ans ? 'disabled' : ''}><kbd>${i + 1}</kbd><span>${a}</span></button>`;
+    }).join('')}</div>
+    ${ans ? `<div class="reveal">${exHTML(c)}${genderTip(c)}${tipHTML(c)}</div>` : ''}
+  </div>
+  ${ans ? `<div class="actions">
+    <div class="feedback ${cur.ok ? 'ok' : 'ko'}">${cur.ok ? '¡Correcto! 🎉' : `On dit <b>${esc(c.es)}</b>`}</div>
+    <button class="btn primary big" data-act="continue">Continuer <kbd>Entrée</kbd></button>
+  </div>` : ''}`;
+}
+
+function choiceHTML(c, cur) {
+  const ans = cur.phase === 'answered';
+  return `<div class="card pop">
+    ${tagHTML(c, 'Que veut dire… ?')}
+    ${wordHTML(c.es)}
+    <div class="options">${cur.options.map((o, i) => {
+      let cls = '';
+      if (ans) cls = o === c.fr ? 'right' : i === cur.picked ? 'wrong' : 'dim';
+      return `<button class="option ${cls}" data-act="choose" data-i="${i}" ${ans ? 'disabled' : ''}><kbd>${i + 1}</kbd><span>${esc(o)}</span></button>`;
+    }).join('')}</div>
+    ${ans ? `<div class="reveal">${exHTML(c)}${genderTip(c)}${tipHTML(c)}</div>` : ''}
+  </div>
+  ${ans ? `<div class="actions">
+    <div class="feedback ${cur.ok ? 'ok' : 'ko'}">${cur.ok ? '¡Correcto! 🎉'
+      : c.trap && cur.options[cur.picked] === c.trap ? `Piège ! « ${esc(c.es)} » ne veut pas dire « ${esc(c.trap)} ».`
+      : 'Pas tout à fait — on la revoit dans un instant.'}</div>
+    <button class="btn primary big" data-act="continue">Continuer <kbd>Entrée</kbd></button>
+  </div>` : ''}`;
+}
+
+function flipHTML(c, cur) {
+  const q = cur.phase === 'question';
+  return `<div class="card pop">
+    ${tagHTML(c, 'Tu t\'en souviens ?')}
+    ${wordHTML(c.es)}
+    ${q ? `<p class="hint">Pense à la traduction, puis retourne la carte.</p>`
+        : `<div class="reveal"><div class="trans">${esc(c.fr)}</div>${exHTML(c)}${genderTip(c)}${tipHTML(c)}</div>`}
+  </div>
+  <div class="actions">${q
+    ? `<button class="btn primary big" data-act="reveal">Voir la réponse <kbd>Espace</kbd></button>`
+    : gradeButtons(S.cards[c.id])}</div>`;
+}
+
+function gradeButtons(prev) {
+  const now = Date.now();
+  const G = [[1, 'Oublié', 'bad'], [2, 'Difficile', 'hard'], [3, 'Bien', 'good'], [4, 'Facile', 'easy']];
+  return `<div class="grades">${G.map(([g, label, cls]) =>
+    `<button class="grade ${cls}" data-act="grade" data-g="${g}"><span>${label}</span><small>${FSRS.fmt(FSRS.next(prev, g, now).due - now)}</small><kbd>${g}</kbd></button>`
+  ).join('')}</div>`;
+}
+
+function typeHTML(c, cur) {
+  const ans = cur.phase === 'answered';
+  return `<div class="card pop">
+    ${tagHTML(c, 'Écris en espagnol')}
+    <div class="prompt-fr">${esc(c.fr)}</div>
+    ${answerInput(cur)}
+    ${ans ? `<div class="reveal">${wordHTML(c.es)}${exHTML(c)}${genderTip(c)}${tipHTML(c)}</div>` : accentsHTML()}
+  </div>
+  <div class="actions">${typedActions(cur, c.es)}</div>`;
+}
+
+function listenHTML(c, cur) {
+  const ans = cur.phase === 'answered';
+  return `<div class="card pop">
+    ${tagHTML(c, 'Dictée')}
+    ${ans ? '' : `<p class="hint">Écoute et écris ce que tu entends.</p>
+    <div class="listen">
+      <button class="audio xl" data-act="say" data-t="${esc(c.es)}" aria-label="Réécouter">🔊</button>
+      <button class="btn ghost" data-act="say-slow" data-t="${esc(c.es)}">🐢 Lentement</button>
+    </div>`}
+    ${answerInput(cur)}
+    ${ans ? `<div class="reveal">${wordHTML(c.es)}<div class="trans">${esc(c.fr)}</div>${exHTML(c)}${genderTip(c)}${tipHTML(c)}</div>` : accentsHTML()}
+  </div>
+  <div class="actions">${typedActions(cur, c.es)}</div>`;
+}
+
+function clozeHTML(c, cur) {
+  const ans = cur.phase === 'answered', z = cur.cloze;
+  return `<div class="card pop">
+    ${tagHTML(c, 'Complète la phrase')}
+    <div class="cloze">${esc(z.before)}<span class="blank ${ans ? 'filled' : ''}">${ans ? esc(z.answer) : '?'}</span>${esc(z.after)}
+      ${ans ? audioBtn(c.ex, 'sm') : ''}</div>
+    <div class="ex-fr">${esc(c.exFr)}</div>
+    ${answerInput(cur)}
+    ${ans ? `<div class="reveal">${wordHTML(c.es)}<div class="trans">${esc(c.fr)}</div>${tipHTML(c)}</div>` : accentsHTML()}
+  </div>
+  <div class="actions">${typedActions(cur, z.answer)}</div>`;
+}
+
+function conjHTML(c, cur) {
+  const ans = cur.phase === 'answered';
+  const wrong = ans ? cur.results.filter(r => r === 'wrong').length : 0;
+  const accents = ans ? cur.results.filter(r => r === 'accent').length : 0;
+  const n = conjRows(c).length;
+  return `<div class="card pop">
+    ${tagHTML(c, 'Conjugue ' + c.tense)}
+    ${wordHTML(c.es)}
+    <div class="trans">${esc(c.fr)}</div>
+    <div class="conj-grid">${conjRows(c).map(([f, i]) => { const p = personLabel(c, i); return `
+      <label class="conj-row ${ans ? 'r-' + cur.results[i] : ''}">
+        <span class="conj-p">${p}</span>
+        <input class="conj-in" data-i="${i}" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"
+          value="${esc(cur.inputs ? cur.inputs[i] : '')}" ${ans ? 'disabled' : ''} aria-label="${p}">
+        ${ans ? `<span class="conj-fix">${cur.results[i] === 'exact' ? '✓' : esc(f)}</span>` : ''}
+      </label>`; }).join('')}
+    </div>
+    ${ans ? `<div class="reveal">${hasTTS ? `<button class="btn ghost" data-act="say" data-t="${esc(conjSpeech(c))}">🔊 Écouter la conjugaison</button>` : ''}${tipHTML(c)}</div>` : accentsHTML()}
+  </div>
+  <div class="actions">${ans
+    ? `<div class="feedback ${cur.g >= 2 ? 'ok' : 'ko'}">${wrong === 0 && accents === 0 ? `¡Perfecto! ${n}/${n} 🎉` : `${n - wrong}/${n} correctes${accents ? ' — attention aux accents' : ''}`}</div>
+       <button class="btn primary big" data-act="continue">Continuer <kbd>Entrée</kbd></button>`
+    : `<div class="row"><button class="btn ghost" data-act="dunno">Je ne sais pas</button>
+       <button class="btn primary" data-act="check">Vérifier <kbd>Entrée</kbd></button></div>`}</div>`;
+}
+
+/* ---------- Actions de séance ---------- */
+function cont() {
+  const cur = sess.cur;
+  if (cur.mode === 'intro') sess.queue.splice(Math.min(3, sess.queue.length), 0, { id: cur.id, mode: testMode(cur.id) });
+  sess.done++;
+  nextCard();
+}
+function choose(i) {
+  const cur = sess.cur;
+  if (cur.phase !== 'question' || !cur.options[i]) return;
+  cur.picked = i; cur.ok = cur.options[i] === CARDS[cur.id].fr; cur.phase = 'answered';
+  applyGrade(cur.id, cur.ok ? 3 : 1);
+  renderStudy(false);
+}
+function chooseGender(a) {
+  const cur = sess.cur;
+  if (cur.phase !== 'question' || cur.mode !== 'gender') return;
+  cur.picked = a; cur.ok = a === genderInfo(CARDS[cur.id]).art; cur.phase = 'answered';
+  applyGrade(cur.id, cur.ok ? 3 : 1);
+  renderStudy(false);
+}
+function reveal() { sess.cur.phase = 'revealed'; renderStudy(false); }
+function gradeFlip(g) { applyGrade(sess.cur.id, g); sess.done++; nextCard(); }
+function checkType(giveUp) {
+  const cur = sess.cur, c = CARDS[cur.id];
+  if (cur.phase !== 'question') return;
+  if (cur.mode === 'conj') return checkConj(giveUp);
+  const input = giveUp ? '' : $('#answer').value;
+  cur.input = input;
+  const expected = cur.mode === 'cloze' ? cur.cloze.answer : cur.mode === 'pattern' ? c.examples[cur.pi][1] : c.es;
+  cur.kind = giveUp ? 'wrong' : checkAnswer(input, expected);
+  cur.g = KIND_GRADE[cur.kind];
+  cur.phase = 'answered';
+  applyGrade(cur.id, cur.g);
+  renderStudy(false);
+}
+function checkConj(giveUp) {
+  const cur = sess.cur, c = CARDS[cur.id];
+  cur.inputs = c.forms.map(() => '');
+  document.querySelectorAll('.conj-in').forEach(el => { cur.inputs[+el.dataset.i] = giveUp ? '' : el.value; });
+  cur.results = c.forms.map((f, i) => f == null ? null : conjKind(cur.inputs[i], f));
+  const wrong = cur.results.filter(r => r === 'wrong').length, accents = cur.results.filter(r => r === 'accent').length;
+  cur.g = wrong === 0 ? (accents ? 2 : 3) : wrong === 1 ? 2 : 1;
+  cur.phase = 'answered';
+  applyGrade(cur.id, cur.g);
+  renderStudy(false);
+}
+let lastInput = null;
+document.addEventListener('focusin', e => { if (e.target.matches('#answer, .conj-in')) lastInput = e.target; });
+function insertChar(ch) {
+  const el = lastInput && document.contains(lastInput) ? lastInput : $('#answer, .conj-in');
+  if (!el || el.disabled) return;
+  const s = el.selectionStart ?? el.value.length, e = el.selectionEnd ?? el.value.length;
+  el.value = el.value.slice(0, s) + ch + el.value.slice(e);
+  el.focus(); el.setSelectionRange(s + ch.length, s + ch.length);
+}
+function quit() { if (sess && sess.graded) renderSummary(); else renderHome(); }
+
+/* ---------- Bilan ---------- */
+function renderSummary() {
+  screen = 'summary';
+  const acc = sess.graded ? Math.round(100 * sess.correct / sess.graded) : 0;
+  const more = levelStats(sess.lvl, sess.topicId).fresh > 0;
+  const title = acc >= 90 ? '¡Increíble!' : acc >= 70 ? '¡Muy bien!' : '¡Buen trabajo!';
+  const badges = checkBadges({ session: true, perfect: sess.graded >= 10 && sess.correct === sess.graded });
+  const before = playerLevel(sess.startXp), after = playerLevel();
+  const levelUp = after.n > before.n;
+  if (levelUp || badges.length || (sess.graded >= 5 && acc >= 80)) setTimeout(confetti, 150);
+  app.innerHTML = `<div class="summary pop">
+    <div class="sum-emoji">${acc >= 90 ? '🏆' : acc >= 70 ? '🎉' : '💪'}</div>
+    <h1>${title}</h1>
+    <p class="hero-sub">Séance terminée. Les mots reviendront au bon moment.</p>
+    <div class="stats">
+      <div class="stat"><b>${sess.graded}</b><span>réponses</span></div>
+      <div class="stat"><b>${sess.newLearned}</b><span>nouveaux mots</span></div>
+      <div class="stat"><b>${acc}%</b><span>réussite</span></div>
+      <div class="stat"><b>+${sess.xp}</b><span>XP</span></div>
+    </div>
+    <p class="streak-line">🔥 Série : <b>${streakNow()} jour${streakNow() > 1 ? 's' : ''}</b></p>
+    ${levelUp ? `<div class="levelup">⬆️ Niveau ${after.n} atteint : <b>${after.title}</b></div>` : ''}
+    ${badgeChips(badges)}
+    <div class="actions">
+      <button class="btn primary big" data-act="home">Retour à l'accueil <kbd>Entrée</kbd></button>
+      ${more ? `<button class="btn ghost" data-act="more-same">Encore 5 nouveaux mots</button>` : ''}
+    </div>
+  </div>`;
+}
+
+/* ---------- Réglages ---------- */
+function openSettings() {
+  const st = S.settings;
+  modalRoot.innerHTML = `<div class="overlay" data-act="overlay">
+    <div class="modal pop" role="dialog" aria-modal="true" aria-labelledby="set-title">
+      <div class="modal-head"><h2 id="set-title">Réglages</h2><button class="icon-btn" data-act="close-modal" aria-label="Fermer">✕</button></div>
+      <label class="field"><span>Nouveaux mots par jour</span>
+        <select id="set-new">${[5, 10, 15, 20, 30].map(n => `<option ${n === st.newPerDay ? 'selected' : ''}>${n}</option>`).join('')}</select>
+      </label>
+      <label class="field"><span>Objectif du jour</span>
+        <select id="set-goal">${[[20, 'Tranquille'], [50, 'Régulier'], [100, 'Sérieux'], [150, 'Intensif']].map(([n, l]) => `<option value="${n}" ${n === st.goal ? 'selected' : ''}>${l} — ${n} XP</option>`).join('')}</select>
+      </label>
+      <label class="field check"><input type="checkbox" id="set-audio" ${st.autoAudio ? 'checked' : ''}><span>Lecture audio automatique</span></label>
+      <label class="field"><span>Vitesse de la voix : <b id="rate-v">${st.rate.toFixed(1)}</b></span>
+        <input type="range" id="set-rate" min="0.6" max="1.2" step="0.1" value="${st.rate}">
+      </label>
+      <button class="btn ghost" data-act="test-voice" ${hasTTS ? '' : 'disabled'}>🔊 Tester la voix</button>
+      ${hasTTS && !voice ? `<p class="muted small">Aucune voix espagnole trouvée sur cet appareil : la voix par défaut sera utilisée.</p>` : ''}
+      <label class="field"><span>Thème</span>
+        <select id="set-theme">${[['auto', 'Automatique (comme l\'appareil)'], ['light', 'Clair'], ['dark', 'Sombre']].map(([v, l]) => `<option value="${v}" ${v === st.theme ? 'selected' : ''}>${l}</option>`).join('')}</select>
+      </label>
+      <hr>
+      <p class="muted small">Ta progression est enregistrée sur cet appareil. Fais une sauvegarde pour la transférer sur un autre appareil ou la mettre à l'abri.</p>
+      <div class="row">
+        <button class="btn ghost" data-act="export">💾 Sauvegarder</button>
+        <button class="btn ghost" data-act="import">📂 Restaurer</button>
+      </div>
+      <input type="file" id="import-file" accept="application/json,.json" hidden>
+      <button class="btn danger" data-act="reset">Effacer toute ma progression</button>
+    </div>
+  </div>`;
+}
+modalRoot.addEventListener('change', e => {
+  const t = e.target;
+  if (t.id === 'set-new') S.settings.newPerDay = +t.value;
+  if (t.id === 'set-goal') S.settings.goal = +t.value;
+  if (t.id === 'set-audio') S.settings.autoAudio = t.checked;
+  if (t.id === 'set-rate') S.settings.rate = +t.value;
+  if (t.id === 'set-theme') { S.settings.theme = t.value; applyTheme(); }
+  if (t.id === 'import-file' && t.files[0]) return importBackup(t.files[0]);
+  save();
+});
+
+/* ---------- Thème & sauvegarde ---------- */
+function applyTheme() {
+  const th = S.settings.theme;
+  if (th === 'light' || th === 'dark') document.documentElement.dataset.theme = th;
+  else delete document.documentElement.dataset.theme;
+  const dark = th === 'dark' || (th !== 'light' && window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches);
+  const meta = $('meta[name="theme-color"]'); if (meta && meta.setAttribute) meta.setAttribute('content', dark ? '#16120e' : '#c2410c');
+}
+function exportBackup() {
+  const blob = new Blob([JSON.stringify({ app: 'vamos', version: 1, exportedAt: new Date().toISOString(), data: S })], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `vamos-sauvegarde-${dayKey()}.json`;
+  document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  toast('💾 Sauvegarde téléchargée');
+}
+function importBackup(file) {
+  const reader = new FileReader();
+  reader.onload = () => {
+    try {
+      const parsed = JSON.parse(reader.result);
+      const d = parsed && parsed.app === 'vamos' ? parsed.data : null;
+      if (!d || typeof d.cards !== 'object') throw new Error('format');
+      if (!confirm(`Restaurer cette sauvegarde (${Object.keys(d.cards).length} mots) ? Ta progression actuelle sera remplacée.`)) return;
+      const def = defaults();
+      S = { ...def, ...d, settings: { ...def.settings, ...d.settings } };
+      save(); applyTheme(); modalRoot.innerHTML = ''; renderHome();
+      toast('📂 Progression restaurée');
+    } catch (e) { toast('Ce fichier n\'est pas une sauvegarde ¡Vamos! valide'); }
+  };
+  reader.readAsText(file);
+}
+modalRoot.addEventListener('input', e => { if (e.target.id === 'set-rate') $('#rate-v').textContent = (+e.target.value).toFixed(1); });
+const closeModal = () => { modalRoot.innerHTML = ''; if (screen === 'home') renderHome(); };
+
+/* ---------- Modes de jeu ---------- */
+let game = null;
+const stopGame = () => { if (game && game.timer) clearInterval(game.timer); game = null; };
+const gameTop = (label, pct) => `<div class="study-top">
+  <button class="icon-btn" data-act="game-quit" aria-label="Quitter">✕</button>
+  <div class="progress ${label === 'timer' ? 'timer' : ''}"><div style="width:${pct}%"></div></div>
+  ${label === 'timer' ? '<span class="pill timer-s">60 s</span>' : `<span class="pill">${label}</span>`}
+</div>`;
+
+/* --- Contrarreloj : 60 secondes, un maximum de bonnes réponses --- */
+const SPEED_MS = 60000;
+function startSpeed() {
+  const words = scopeIds(S.level).filter(id => !CARDS[id].kind);
+  let pool = words.filter(id => S.cards[id]);
+  if (pool.length < 12) pool = words;
+  game = { type: 'speed', pool: shuffle(pool.slice()), i: 0, score: 0, combo: 0, bestCombo: 0, misses: [], end: Date.now() + SPEED_MS, locked: false };
+  screen = 'speed';
+  nextSpeed();
+  game.timer = setInterval(tickSpeed, 100);
+}
+function nextSpeed() {
+  if (game.i >= game.pool.length) { shuffle(game.pool); game.i = 0; }
+  const id = game.pool[game.i++];
+  game.cur = { id, options: buildOptions(id) };
+  const c = CARDS[id];
+  app.innerHTML = `<div class="study speed">
+    ${gameTop('timer', 100)}
+    <div class="speed-hud"><span>Score <b>${game.score}</b></span><span class="combo ${game.combo >= 5 ? 'hot' : ''}">${game.combo >= 2 ? '🔥 x' + game.combo : ''}</span><span>Record <b>${S.best.speed}</b></span></div>
+    <div class="card">
+      <div class="word"><span>${esc(c.es)}</span></div>
+      <div class="options">${game.cur.options.map((o, i) => `<button class="option" data-act="speed-pick" data-i="${i}"><kbd>${i + 1}</kbd><span>${esc(o)}</span></button>`).join('')}</div>
+    </div>
+  </div>`;
+  tickSpeed();
+}
+function tickSpeed() {
+  if (!game || game.type !== 'speed') return;
+  const left = game.end - Date.now();
+  if (left <= 0) return endSpeed();
+  const bar = $('.progress.timer div'); if (bar) bar.style.width = (100 * left / SPEED_MS) + '%';
+  const s = $('.timer-s'); if (s) s.textContent = Math.ceil(left / 1000) + ' s';
+}
+function pickSpeed(i) {
+  if (!game || game.type !== 'speed' || game.locked) return;
+  const c = CARDS[game.cur.id], ok = game.cur.options[i] === c.fr;
+  game.locked = true;
+  if (ok) { game.score++; game.combo++; game.bestCombo = Math.max(game.bestCombo, game.combo); }
+  else { game.combo = 0; if (!game.misses.includes(c.id)) game.misses.push(c.id); }
+  document.querySelectorAll('.option').forEach((el, k) => el.classList.add(game.cur.options[k] === c.fr ? 'right' : k === i ? 'wrong' : 'dim'));
+  setTimeout(() => { if (game && game.type === 'speed') { game.locked = false; nextSpeed(); } }, ok ? 250 : 800);
+}
+function endSpeed() {
+  clearInterval(game.timer);
+  const g = game, prev = S.best.speed, record = g.score > prev;
+  S.best.speed = Math.max(prev, g.score);
+  const xp = g.score * 2 + g.bestCombo;
+  addXP(xp); bumpStreak(); save();
+  if (record) setTimeout(confetti, 150);
+  const badges = checkBadges();
+  game = null; screen = 'gameEnd';
+  app.innerHTML = `<div class="summary pop">
+    <div class="sum-emoji">${record ? '🏆' : '⚡'}</div>
+    <h1>${record ? '¡Nuevo récord!' : '¡Tiempo!'}</h1>
+    <div class="stats">
+      <div class="stat"><b>${g.score}</b><span>bonnes réponses</span></div>
+      <div class="stat"><b>x${g.bestCombo}</b><span>meilleur combo</span></div>
+      <div class="stat"><b>${S.best.speed}</b><span>record</span></div>
+      <div class="stat"><b>+${xp}</b><span>XP</span></div>
+    </div>
+    ${badgeChips(badges)}
+    ${g.misses.length ? `<div class="misses"><h2>À revoir</h2>${g.misses.slice(0, 8).map(id => `<div class="miss"><b>${esc(CARDS[id].es)}</b><span>${esc(CARDS[id].fr)}</span></div>`).join('')}</div>` : ''}
+    <div class="actions">
+      <button class="btn primary big" data-act="speed">Rejouer</button>
+      <button class="btn ghost" data-act="home">Retour à l'accueil <kbd>Entrée</kbd></button>
+    </div>
+  </div>`;
+}
+
+/* --- Test de niveau adaptatif : 6 questions par niveau, on monte tant qu'on a 5 / 6 --- */
+const PL_LEVELS = Object.keys(window.PLACEMENT || {});
+function startPlacement() {
+  if (!PL_LEVELS.length) return;
+  game = { type: 'placement', li: 0, qi: 0, ok: 0, scores: {}, locked: false };
+  loadPlacementLevel();
+  screen = 'placement';
+  renderPlacement();
+}
+function loadPlacementLevel() {
+  game.items = shuffle(window.PLACEMENT[PL_LEVELS[game.li]].map(([q, a, ...w]) => ({ q, a, opts: shuffle([a, ...w]) })));
+  game.qi = 0; game.ok = 0;
+}
+function renderPlacement() {
+  const lvl = PL_LEVELS[game.li], it = game.items[game.qi];
+  const pct = Math.round(100 * (game.li * 6 + game.qi) / (PL_LEVELS.length * 6));
+  app.innerHTML = `<div class="study">
+    ${gameTop(`${lvl} · ${game.qi + 1}/6`, pct)}
+    <div class="card pop">
+      <div class="tag"><span class="tag-mode">🧭 Test de niveau</span><span>Niveau ${lvl}</span></div>
+      <div class="prompt-fr">${esc(it.q)}</div>
+      <div class="options">${it.opts.map((o, i) => `<button class="option" data-act="pl-pick" data-i="${i}"><kbd>${i + 1}</kbd><span>${esc(o)}</span></button>`).join('')}</div>
+    </div>
+    <div class="actions"><button class="btn ghost" data-act="pl-pick" data-i="-1">Je ne sais pas</button></div>
+  </div>`;
+}
+function pickPlacement(i) {
+  if (!game || game.type !== 'placement' || game.locked) return;
+  const it = game.items[game.qi], ok = i >= 0 && it.opts[i] === it.a;
+  if (ok) game.ok++;
+  game.locked = true;
+  document.querySelectorAll('.option').forEach((el, k) => el.classList.add(it.opts[k] === it.a ? 'right' : k === i ? 'wrong' : 'dim'));
+  setTimeout(() => {
+    if (!game) return;
+    game.locked = false;
+    if (++game.qi < 6) return renderPlacement();
+    const lvl = PL_LEVELS[game.li];
+    game.scores[lvl] = game.ok;
+    if (game.ok >= 5 && ++game.li < PL_LEVELS.length) { loadPlacementLevel(); renderPlacement(); }
+    else endPlacement();
+  }, 550);
+}
+function endPlacement() {
+  const scores = game.scores;
+  const passed = PL_LEVELS.filter(l => scores[l] >= 5);
+  const result = passed.length ? passed[passed.length - 1] : null;
+  S.placement = { level: result, scores, at: Date.now() };
+  save();
+  const badges = checkBadges();
+  game = null; screen = 'gameEnd';
+  // Cours conseillé : le niveau suivant s'il existe déjà, sinon le plus haut niveau disponible.
+  const nextIdx = result ? LEVELS.findIndex(l => l.id === result) + 1 : 0;
+  const next = LEVELS[nextIdx];
+  const avail = LEVELS.filter(l => TOPICS[l.id]).map(l => l.id);
+  const target = next && TOPICS[next.id] ? next.id : avail[avail.length - 1];
+  const sortLvl = result && TOPICS[result] ? result : null;
+  const advice = !result
+    ? 'Le niveau A1 est fait pour toi : on part des bases, avec 15 minutes par jour.'
+    : target === next?.id
+    ? `Tu maîtrises le ${result}. Attaque le <b>${target}</b> ! ${sortLvl ? `Un <b>tri rapide ${sortLvl}</b> t'évitera de réapprendre ce que tu sais déjà.` : ''}`
+    : `Bravo ! Les cours ${next ? next.id : ''} arrivent bientôt. En attendant, le <b>tri rapide ${target}</b> consolide tes bases en quelques minutes.`;
+  app.innerHTML = `<div class="summary pop">
+    <div class="sum-emoji">🧭</div>
+    <h1>Ton niveau : ${result ? `${result}` : 'Débutant'}</h1>
+    <p class="hero-sub">${result ? esc(LEVELS.find(l => l.id === result).name) + ' — ' : ''}estimation sur ${Object.keys(scores).length * 6} questions.</p>
+    <div class="pl-scores">${PL_LEVELS.map(l => `<div class="pl-row ${scores[l] >= 5 ? 'pass' : scores[l] !== undefined ? 'fail' : 'skip'}">
+      <span>${l}</span><span class="t-bar"><i style="width:${Math.round(100 * (scores[l] || 0) / 6)}%"></i></span><b>${scores[l] !== undefined ? scores[l] + '/6' : '—'}</b></div>`).join('')}</div>
+    <p class="advice">${advice}</p>
+    ${badgeChips(badges)}
+    <div class="actions">
+      ${!result || target === next?.id
+        ? `<button class="btn primary big" data-act="go-level" data-id="${target}">Commencer le ${target} →</button>
+           ${sortLvl ? `<button class="btn ghost" data-act="sort-level" data-id="${sortLvl}">🧹 Tri rapide ${sortLvl}</button>` : ''}`
+        : `<button class="btn primary big" data-act="sort-level" data-id="${target}">🧹 Tri rapide ${target}</button>`}
+      <button class="btn ghost" data-act="home">Retour à l'accueil <kbd>Entrée</kbd></button>
+    </div>
+  </div>`;
+}
+
+/* --- Tri rapide : marquer les mots déjà connus pour ne pas les réapprendre --- */
+function startSort() {
+  const ids = scopeIds(S.level).filter(id => !CARDS[id].kind && !S.cards[id]);
+  if (!ids.length) { toast('Tous les mots de ce niveau sont déjà triés ✨'); return; }
+  game = { type: 'sort', ids, i: 0, known: 0, phase: 'q' };
+  screen = 'sort';
+  renderSort();
+}
+function renderSort() {
+  const c = CARDS[game.ids[game.i]], q = game.phase === 'q';
+  app.innerHTML = `<div class="study">
+    ${gameTop(`${game.i + 1}/${game.ids.length}`, Math.round(100 * game.i / game.ids.length))}
+    <div class="card pop">
+      <div class="tag"><span class="tag-mode">🧹 Tri rapide</span><span>${game.known} connus</span></div>
+      ${wordHTML(c.es)}
+      ${q ? `<p class="hint">Tu connais ce mot ?</p>` : `<div class="reveal"><div class="trans">${esc(c.fr)}</div><p class="hint">C'était bien ça ?</p></div>`}
+    </div>
+    <div class="actions">
+      <div class="row">${q
+        ? `<button class="btn ghost" data-act="sort-no">À apprendre <kbd>2</kbd></button><button class="btn primary" data-act="sort-yes">Je connais <kbd>1</kbd></button>`
+        : `<button class="btn ghost" data-act="sort-no">Non, à apprendre <kbd>2</kbd></button><button class="btn primary" data-act="sort-confirm">Oui ✓ <kbd>1</kbd></button>`}</div>
+      <button class="btn ghost" data-act="sort-end">Terminer le tri</button>
+    </div>
+  </div>`;
+}
+function sortAnswer(act) {
+  if (!game || game.type !== 'sort') return;
+  if (act === 'yes') { game.phase = 'check'; return renderSort(); }
+  if (act === 'confirm') {
+    // Mot connu : on le programme comme « Bien », avec une vérification dans 1 à 7 jours (étalée pour éviter un pic).
+    const now = Date.now(), n = FSRS.next(null, 3, now);
+    n.due = now + (1 + Math.floor(Math.random() * 7)) * FSRS.DAY;
+    n.sorted = true;
+    S.cards[game.ids[game.i]] = n; game.known++; addXP(1);
+  }
+  game.phase = 'q';
+  if (++game.i >= game.ids.length) return endSort();
+  save(); renderSort();
+}
+function endSort() {
+  const g = game;
+  save();
+  const badges = checkBadges();
+  game = null; screen = 'gameEnd';
+  app.innerHTML = `<div class="summary pop">
+    <div class="sum-emoji">🧹</div>
+    <h1>Tri terminé</h1>
+    <p class="hero-sub"><b>${g.known}</b> mot${g.known > 1 ? 's' : ''} marqué${g.known > 1 ? 's' : ''} comme connu${g.known > 1 ? 's' : ''}. Ils reviendront dans quelques jours pour vérifier ; les autres arriveront comme nouveaux mots.</p>
+    ${badgeChips(badges)}
+    <div class="actions">
+      <button class="btn primary big" data-act="start">Commencer la séance →</button>
+      <button class="btn ghost" data-act="home">Retour à l'accueil <kbd>Entrée</kbd></button>
+    </div>
+  </div>`;
+}
+
+/* ---------- Événements ---------- */
+const ACTIONS = {
+  start: () => startSession(S.level),
+  more: () => startSession(S.level, null, 5),
+  'more-same': () => startSession(sess.lvl, sess.topicId, 5),
+  topic: el => startSession(S.level, el.dataset.id),
+  level: el => { S.level = el.dataset.id; save(); renderHome(); },
+  settings: openSettings,
+  overlay: (el, e) => { if (e.target === el) closeModal(); },
+  'close-modal': closeModal,
+  'test-voice': () => speak('¡Hola! Bienvenido. Vamos a aprender español juntos.'),
+  export: exportBackup,
+  import: () => $('#import-file').click(),
+  reset: () => {
+    if (confirm('Effacer toute la progression ? Cette action est irréversible.')) { S = defaults(); save(); modalRoot.innerHTML = ''; renderHome(); toast('Progression effacée'); }
+  },
+  say: el => speak(el.dataset.t),
+  'say-slow': el => speak(el.dataset.t, 0.6),
+  continue: cont,
+  choose: el => choose(+el.dataset.i),
+  gender: el => chooseGender(el.dataset.a),
+  reveal,
+  grade: el => gradeFlip(+el.dataset.g),
+  check: () => checkType(false),
+  dunno: () => checkType(true),
+  ins: el => insertChar(el.dataset.ch),
+  quit,
+  home: renderHome,
+  speed: startSpeed,
+  'speed-pick': el => pickSpeed(+el.dataset.i),
+  placement: startPlacement,
+  'pl-pick': el => pickPlacement(+el.dataset.i),
+  sort: startSort,
+  'go-level': el => { S.level = el.dataset.id; save(); startSession(S.level); },
+  'sort-level': el => { S.level = el.dataset.id; save(); startSort(); },
+  'sort-yes': () => sortAnswer('yes'),
+  'sort-confirm': () => sortAnswer('confirm'),
+  'sort-no': () => sortAnswer('no'),
+  'sort-end': () => endSort(),
+  'game-quit': () => { if (game && game.type === 'sort' && game.known) endSort(); else renderHome(); }
+};
+document.addEventListener('click', e => {
+  const el = e.target.closest('[data-act]');
+  if (el && ACTIONS[el.dataset.act]) ACTIONS[el.dataset.act](el, e);
+});
+document.addEventListener('keydown', e => {
+  if (modalRoot.innerHTML) { if (e.key === 'Escape') closeModal(); return; }
+  if ((screen === 'summary' || screen === 'gameEnd') && e.key === 'Enter') { e.preventDefault(); renderHome(); return; }
+  if (game) {
+    if (e.key === 'Escape') { ACTIONS['game-quit'](); return; }
+    const n = /^[1-4]$/.test(e.key) ? +e.key : 0;
+    if (game.type === 'speed' && n) pickSpeed(n - 1);
+    if (game.type === 'placement' && n) pickPlacement(n - 1);
+    if (game.type === 'sort') {
+      if (e.key === '1' || e.key === 'ArrowRight') sortAnswer(game.phase === 'q' ? 'yes' : 'confirm');
+      else if (e.key === '2' || e.key === 'ArrowLeft') sortAnswer('no');
+    }
+    return;
+  }
+  if (screen !== 'study' || !sess || !sess.cur) return;
+  const cur = sess.cur;
+  if (e.key === 'Escape') { quit(); return; }
+  if (INPUT_MODES.includes(cur.mode) && cur.phase === 'question') {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    // Conjugaison : Entrée passe à la ligne suivante, puis vérifie à la dernière.
+    const rows = [...document.querySelectorAll('.conj-in')], k = rows.indexOf(e.target);
+    if (cur.mode === 'conj' && k >= 0 && k < rows.length - 1 && !(e.metaKey || e.ctrlKey)) rows[k + 1].focus();
+    else checkType(false);
+    return;
+  }
+  if (e.key === ' ' || e.key === 'Enter') {
+    e.preventDefault();
+    if (cur.mode === 'intro' || cur.phase === 'answered') cont();
+    else if (cur.mode === 'flip' && cur.phase === 'question') reveal();
+    return;
+  }
+  if (/^[1-4]$/.test(e.key)) {
+    if (cur.mode === 'choice' && cur.phase === 'question') choose(+e.key - 1);
+    else if (cur.mode === 'gender' && cur.phase === 'question' && +e.key <= 2) chooseGender(['el', 'la'][+e.key - 1]);
+    else if (cur.mode === 'flip' && cur.phase === 'revealed') gradeFlip(+e.key);
+  }
+});
+
+applyTheme();
+if (window.matchMedia) { const mq = matchMedia('(prefers-color-scheme: dark)'); if (mq.addEventListener) mq.addEventListener('change', applyTheme); }
+// Installation hors ligne (uniquement quand l'appli est servie en http(s), pas en fichier local)
+if ('serviceWorker' in navigator && /^https?:$/.test(location.protocol)) {
+  window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(() => {}));
+}
+renderHome();
+})();
