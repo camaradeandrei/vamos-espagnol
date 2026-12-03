@@ -1,7 +1,7 @@
 // Service worker : l'appli fonctionne hors ligne une fois installée.
 // Stratégie « stale-while-revalidate » : on répond tout de suite depuis le cache,
 // puis on met le cache à jour en arrière-plan. Changer VERSION force un nouveau cache.
-const VERSION = 'vamos-v3';
+const VERSION = 'vamos-v4';
 const SHELL = [
   './', 'index.html', 'manifest.webmanifest',
   'css/style.css', 'js/srs.js', 'js/app.js',

@@ -62,6 +62,38 @@ for (const [lvl, deck] of Object.entries(window.DECKS || {})) {
     })
   }));
 }
+/* --- Ponts FR → ES : un mot espagnol ressemble-t-il au français ? ---
+   clear = transparent (la familia ≈ la famille), near = cousin (escribir ≈ écrire), trap = faux ami. */
+const COG_ES = [[/cion$/, 'tion'], [/sion$/, 'sion'], [/dad$/, 'te'], [/tad$/, 'te'], [/oso$/, 'eux'], [/osa$/, 'euse'], [/mente$/, 'ment'],
+  [/ia$/, 'ie'], [/ico$/, 'ique'], [/ica$/, 'ique'], [/ivo$/, 'if'], [/iva$/, 'ive'], [/ario$/, 'aire'], [/ista$/, 'iste'], [/ismo$/, 'isme'],
+  [/(ar|er|ir)$/, 'er'], [/o$/, ''], [/a$/, 'e']];
+const levD = (a, b) => {
+  let p = Array.from({ length: b.length + 1 }, (_, j) => j);
+  for (let i = 1; i <= a.length; i++) { const c = [i]; for (let j = 1; j <= b.length; j++) c[j] = Math.min(p[j] + 1, c[j - 1] + 1, p[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); p = c; }
+  return p[b.length];
+};
+const cogNorm = s => fold(s.toLowerCase()).replace(/\([^)]*\)/g, ' ').replace(/[¿?¡!.,;:«»"…]/g, ' ')
+  .replace(/^\s*(el|la|los|las|un|una|le|les|l'|une|des|du|se |s')\s*/, '').replace(/\s+/g, ' ').trim();
+const cogShape = s => s.replace(/ñ/g, 'gn').replace(/ll/g, 'l').replace(/b/g, 'v').replace(/z/g, 'c').replace(/ph/g, 'f').replace(/th/g, 't').replace(/y/g, 'i').replace(/(.)\1/g, '$1');
+function cognate(card) {
+  if (card.kind) return null;
+  if (card.trap) return 'trap';
+  const es = cogNorm(card.es);
+  if (!es || es.split(' ').length > 2) return null;
+  const esT = cogShape(es.split(' ').map(w => COG_ES.reduce((x, [r, to]) => r.test(x) ? x.replace(r, to) : x, w)).join(' '));
+  let best = 0;
+  for (const f of card.fr.split(/[\/,;]| ou /)) {
+    const fr = cogShape(cogNorm(f));
+    if (!fr) continue;
+    for (const x of [cogShape(es), esT]) if (Math.min(x.length, fr.length) >= 3 || x === fr) best = Math.max(best, 1 - levD(x, fr) / Math.max(x.length, fr.length));
+  }
+  return best >= 0.75 ? 'clear' : best >= 0.5 ? 'near' : null;
+}
+for (const c of Object.values(CARDS)) c.cog = cognate(c);
+const COG_STATS = (() => { const w = Object.values(CARDS).filter(c => !c.kind); return { words: w.length, clear: w.filter(c => c.cog === 'clear').length, near: w.filter(c => c.cog === 'near').length }; })();
+const bridgeHTML = c => c.cog === 'clear' ? `<div class="bridge b-clear">🟢 <b>Mot transparent</b> — presque comme en français</div>`
+  : c.cog === 'near' ? `<div class="bridge b-near">🟡 <b>Cousin du français</b> — la ressemblance t'aide à le retenir</div>` : '';
+
 const scopeIds = (lvl, topicId) => (TOPICS[lvl] || []).filter(t => !topicId || t.id === topicId).flatMap(t => t.ids);
 const topicOf = id => (TOPICS[CARDS[id].level] || []).find(t => t.id === CARDS[id].topic);
 
@@ -171,6 +203,7 @@ const badgeChips = list => list.length ? `<div class="new-badges">${list.map(b =
 
 /* ---------- Audio (synthèse vocale) ---------- */
 let voice = null;
+const isApple = /iPhone|iPad|iPod|Macintosh/.test(navigator.userAgent || '');
 function pickVoice() {
   const vs = speechSynthesis.getVoices().filter(v => /^es[-_]ES/i.test(v.lang));
   const all = vs.length ? vs : speechSynthesis.getVoices().filter(v => /^es/i.test(v.lang));
@@ -293,7 +326,7 @@ const patternPairs = (c, skip) => `<div class="pairs">${c.examples.map((p, i) =>
 const tagHTML = (c, label) => { const t = topicOf(c.id); return `<div class="tag">${label ? `<span class="tag-mode">${label}</span>` : ''}<span>${t ? t.icon + ' ' + esc(t.name) : ''}</span></div>`; };
 
 /* ---------- Accueil ---------- */
-let screen = 'home', sess = null;
+let screen = 'home', sess = null, showAllTopics = false;
 
 /* ---------- Accueil d'un nouvel utilisateur : prénom puis test de niveau ---------- */
 const hasProgress = () => Object.keys(S.cards).length > 0 || !!S.placement;
@@ -313,6 +346,20 @@ function renderWelcome(step = 'name') {
       <p class="muted small">Ton prénom reste sur cet appareil.</p>
     </div>`;
     const inp = $('#w-name'); setTimeout(() => inp && inp.focus(), 50);
+    return;
+  }
+  if (step === 'bridge') {
+    const pool = shuffle(Object.values(CARDS).filter(c => c.cog === 'clear' && ['A1', 'A2', 'B1'].includes(c.level)
+      && !/\s/.test(c.es.replace(ART, '')) && c.es.replace(ART, '').length >= 6 && c.fr.length <= 22 && !/[\/(]/.test(c.fr))).slice(0, 9);
+    app.innerHTML = `<div class="welcome pop">
+      <h1>${esc(S.name)}, tu parles déjà espagnol 😉</h1>
+      <p class="hero-sub">Tu n'as jamais appris ces mots. Tu les comprends quand même ? Touche-les pour vérifier.</p>
+      <div class="w-words">${pool.map(c => `<button class="w-word" data-act="w-flip" data-t="${esc(c.es)}"><b>${esc(c.es)}</b><span>${esc(c.fr)}</span></button>`).join('')}</div>
+      <div class="w-fact">Dans ¡Vamos!, <b>${(COG_STATS.clear + COG_STATS.near).toLocaleString('fr-FR')} mots sur ${COG_STATS.words.toLocaleString('fr-FR')}</b> ressemblent au français,
+        et 13 règles (<span class="nw">-tion → -ción</span>, <span class="nw">-té → -dad</span>…) t'en ouvrent des milliers d'autres.
+        Les mots transparents, on les valide en un clic : ton temps va à ce qui est vraiment nouveau.</div>
+      <div class="actions"><button class="btn primary big" data-act="w-next">Continuer →</button></div>
+    </div>`;
     return;
   }
   app.innerHTML = `<div class="welcome pop">
@@ -337,12 +384,12 @@ function submitName() {
   S.name = v.charAt(0).toUpperCase() + v.slice(1);
   // Utilisateur déjà en cours d'apprentissage : on ne lui repropose pas le test.
   if (hasProgress()) { S.onboarded = true; save(); renderHome(); toast(`¡Hola, ${S.name}! 👋`); return; }
-  save(); renderWelcome('test');
+  save(); renderWelcome('bridge');
 }
 const finishOnboarding = () => { S.onboarded = true; save(); };
 
 function renderHome() {
-  if (!S.onboarded) return renderWelcome(S.name && !hasProgress() ? 'test' : 'name');
+  if (!S.onboarded) return renderWelcome(S.name && !hasProgress() ? 'bridge' : 'name');
   stopGame();
   screen = 'home'; sess = null;
   const pl = playerLevel(), goal = S.settings.goal, goalPct = Math.min(100, Math.round(100 * today().xp / goal));
@@ -423,7 +470,7 @@ function renderHome() {
 
   <section>
     <h2>Thèmes ${lvl}</h2>
-    <div class="topics">${(TOPICS[lvl] || []).map(tp => {
+    <div class="topics">${(TOPICS[lvl] || []).slice(0, showAllTopics ? 99 : 6).map(tp => {
       const s = levelStats(lvl, tp.id), p = Math.round(100 * s.seen / s.total);
       return `<button class="topic" data-act="topic" data-id="${tp.id}">
         <span class="t-icon">${tp.icon}</span>
@@ -431,12 +478,14 @@ function renderHome() {
         <span class="t-meta">${s.due ? `<b class="due" title="à réviser">${s.due}</b>` : ''}<span>${s.seen}/${s.total}</span></span>
       </button>`;
     }).join('')}</div>
+    ${(TOPICS[lvl] || []).length > 6 ? `<button class="more-btn" data-act="all-topics">${showAllTopics ? 'Réduire ↑' : `Voir les ${TOPICS[lvl].length} thèmes ↓`}</button>` : ''}
   </section>
 
-  <section>
-    <h2>Badges · ${Object.keys(S.badges).length} / ${BADGES.length}</h2>
+  <details class="fold">
+    <summary><span>Badges · ${Object.keys(S.badges).length} / ${BADGES.length}</span>
+      <span class="fold-icons">${BADGES.filter(b => S.badges[b.id]).slice(-6).map(b => b.icon).join('') || '<span class="muted small">aucun pour l\'instant</span>'}</span></summary>
     <div class="badges">${BADGES.map(b => `<div class="bdg ${S.badges[b.id] ? 'got' : ''}" title="${esc(b.desc)}"><span>${b.icon}</span><b>${esc(b.name)}</b><small>${esc(b.desc)}</small></div>`).join('')}</div>
-  </section>
+  </details>
 
   <details class="method">
     <summary>Comment fonctionne la méthode ?</summary>
@@ -446,6 +495,7 @@ function renderHome() {
       <li><b>Contexte & oreille.</b> Phrases à compléter, dictées et tableaux de conjugaison : le mot s'ancre dans une vraie phrase et dans un vrai son.</li>
       <li><b>Apprentissage entrelacé.</b> Les nouveaux mots alternent entre plusieurs thèmes : le cerveau retient mieux ce qui est mélangé.</li>
       <li><b>Mots fréquents d'abord.</b> Les 1 000 mots les plus courants couvrent environ 85 % de la langue parlée.</li>
+      <li><b>Le français comme tremplin.</b> Chaque mot est classé : 🟢 transparent, 🟡 cousin ou ⚠️ faux ami. Les mots transparents sont simplement à deviner et reviennent moins souvent.</li>
       <li><b>Pensé pour les francophones.</b> 13 « ponts » FR → ES (-tion → -ción, -té → -dad…) qui débloquent des milliers de mots, des exercices sur les genres piégeux (la leche, el color) et 32 faux amis où le sens trompeur est toujours proposé comme piège.</li>
       <li><b>15 minutes par jour.</b> La régularité bat l'intensité : garde ta série 🔥 !</li>
     </ul>
@@ -460,6 +510,8 @@ function weekHTML() {
     days.push({ label: 'DLMMJVS'[d.getDay()], n: (S.days[dayKey(d)] || {}).reviews || 0, today: i === 0 });
   }
   const max = Math.max(20, ...days.map(d => d.n));
+  if (!days.some(d => d.n)) return `<section class="week"><h2>7 derniers jours</h2>
+    <div class="week-empty">📈 Ta courbe démarre avec ta première séance. Objectif : un peu chaque jour, même 5 minutes.</div></section>`;
   return `<section class="week"><h2>7 derniers jours</h2><div class="bars">${days.map(d =>
     `<div class="bar ${d.today ? 'today' : ''}" title="${d.n} cartes"><em>${d.n || ''}</em><div class="track"><div class="fill" style="height:${Math.round(100 * d.n / max)}%"></div></div><span>${d.label}</span></div>`
   ).join('')}</div></section>`;
@@ -511,13 +563,14 @@ function startSession(lvl, topicId, extraNew = 0) {
   const queue = [];
   let di = 0;
   for (const id of fresh) {
-    queue.push({ id, mode: 'intro' });
+    // Mot transparent : pas de carte de présentation, on le fait deviner directement.
+    queue.push(CARDS[id].cog === 'clear' && CARDS[id].topic !== 'generos' ? { id, mode: 'choice', guess: true } : { id, mode: 'intro' });
     for (let k = 0; k < 2 && di < due.length; k++) { const d = due[di++]; queue.push({ id: d, mode: pickMode(d) }); }
   }
   while (di < due.length) { const d = due[di++]; queue.push({ id: d, mode: pickMode(d) }); }
 
   if (!queue.length) { toast('Rien à réviser ici pour le moment ✨'); return; }
-  sess = { lvl, topicId, queue, total: queue.length + fresh.length, startXp: S.xp, done: 0, graded: 0, correct: 0, xp: 0, newLearned: 0, retries: {} };
+  sess = { lvl, topicId, queue, total: queue.length + queue.filter(q => q.mode === 'intro').length, startXp: S.xp, done: 0, graded: 0, correct: 0, xp: 0, newLearned: 0, retries: {} };
   screen = 'study';
   nextCard();
 }
@@ -552,7 +605,8 @@ function buildOptions(id) {
 function applyGrade(id, g) {
   const prev = S.cards[id], isNew = !prev, now = Date.now();
   const next = FSRS.next(prev, g, now);
-  if (isNew && g > 1) next.due = Math.min(next.due, now + FSRS.DAY); // 1re révision le lendemain
+  // 1re révision le lendemain ; un mot transparent deviné du premier coup peut attendre 3 jours.
+  if (isNew && g > 1) next.due = Math.min(next.due, now + (g === 4 ? 3 : 1) * FSRS.DAY);
   S.cards[id] = next;
   const t = today();
   t.reviews++; if (g >= 2) t.correct++;
@@ -605,7 +659,7 @@ function introHTML(c) {
     ${tagHTML(c, c.kind === 'conj' ? 'Nouveau verbe · ' + c.tense : c.trap ? 'Faux ami' : 'Nouveau mot')}
     ${wordHTML(c.es)}
     <div class="trans">${esc(c.fr)}</div>
-    ${c.trap ? `<div class="trap-line">❌ ne veut pas dire « ${esc(c.trap)} »</div>` : ''}
+    ${c.trap ? `<div class="trap-line">❌ ne veut pas dire « ${esc(c.trap)} »</div>` : bridgeHTML(c)}
     ${c.kind === 'conj' ? conjTable(c) : exHTML(c)}${genderTip(c)}${tipHTML(c)}
   </div>
   <div class="actions"><button class="btn primary big" data-act="continue">Compris ! <kbd>Espace</kbd></button></div>`;
@@ -645,17 +699,17 @@ function genderHTML(c, cur) {
 function choiceHTML(c, cur) {
   const ans = cur.phase === 'answered';
   return `<div class="card pop">
-    ${tagHTML(c, 'Que veut dire… ?')}
+    ${tagHTML(c, cur.guess ? '🌉 Devine ! Ça ressemble au français' : 'Que veut dire… ?')}
     ${wordHTML(c.es)}
     <div class="options">${cur.options.map((o, i) => {
       let cls = '';
       if (ans) cls = o === c.fr ? 'right' : i === cur.picked ? 'wrong' : 'dim';
       return `<button class="option ${cls}" data-act="choose" data-i="${i}" ${ans ? 'disabled' : ''}><kbd>${i + 1}</kbd><span>${esc(o)}</span></button>`;
     }).join('')}</div>
-    ${ans ? `<div class="reveal">${exHTML(c)}${genderTip(c)}${tipHTML(c)}</div>` : ''}
+    ${ans ? `<div class="reveal">${cur.guess ? bridgeHTML(c) : ''}${exHTML(c)}${genderTip(c)}${tipHTML(c)}</div>` : ''}
   </div>
   ${ans ? `<div class="actions">
-    <div class="feedback ${cur.ok ? 'ok' : 'ko'}">${cur.ok ? '¡Correcto! 🎉'
+    <div class="feedback ${cur.ok ? 'ok' : 'ko'}">${cur.ok && cur.guess ? 'Tu le savais déjà ! 🎉 Mot validé.' : cur.ok ? '¡Correcto! 🎉'
       : c.trap && cur.options[cur.picked] === c.trap ? `Piège ! « ${esc(c.es)} » ne veut pas dire « ${esc(c.trap)} ».`
       : 'Pas tout à fait — on la revoit dans un instant.'}</div>
     <button class="btn primary big" data-act="continue">Continuer <kbd>Entrée</kbd></button>
@@ -759,7 +813,7 @@ function choose(i) {
   const cur = sess.cur;
   if (cur.phase !== 'question' || !cur.options[i]) return;
   cur.picked = i; cur.ok = cur.options[i] === CARDS[cur.id].fr; cur.phase = 'answered';
-  applyGrade(cur.id, cur.ok ? 3 : 1);
+  applyGrade(cur.id, cur.ok ? (cur.guess ? 4 : 3) : 1);
   renderStudy(false);
 }
 function chooseGender(a) {
@@ -807,6 +861,14 @@ function insertChar(ch) {
 function quit() { if (sess && sess.graded) renderSummary(); else renderHome(); }
 
 /* ---------- Bilan ---------- */
+function tomorrowHTML() {
+  const end = new Date(); end.setDate(end.getDate() + 1); end.setHours(23, 59, 59, 999);
+  const n = Object.values(S.cards).filter(c => c.due <= end.getTime()).length;
+  const first = Object.keys(S.days).length <= 1;
+  if (!n) return '';
+  return `<div class="tomorrow">📅 <b>Demain : ${n} mot${n > 1 ? 's' : ''} à réviser</b> (≈ ${Math.max(1, Math.round(n * 10 / 60))} min).
+    ${first ? 'C\'est le moment clé : revoir un mot le lendemain, c\'est ce qui le fait passer en mémoire longue.' : 'Reviens pour les ancrer et garder ta série.'}</div>`;
+}
 function renderSummary() {
   screen = 'summary';
   const acc = sess.graded ? Math.round(100 * sess.correct / sess.graded) : 0;
@@ -827,7 +889,8 @@ function renderSummary() {
       <div class="stat"><b>+${sess.xp}</b><span>XP</span></div>
     </div>
     <p class="streak-line">🔥 Série : <b>${streakNow()} jour${streakNow() > 1 ? 's' : ''}</b></p>
-    ${levelUp ? `<div class="levelup">⬆️ Niveau ${after.n} atteint : <b>${after.title}</b></div>` : ''}
+    ${tomorrowHTML()}
+    ${levelUp ? `<div class="levelup">⬆️ Niveau ${after.n} atteint${after.title !== before.title ? ` : nouveau titre <b>${after.title}</b> !` : ' !'}</div>` : ''}
     ${badgeChips(badges)}
     <div class="actions">
       <button class="btn primary big" data-act="home">Retour à l'accueil <kbd>Entrée</kbd></button>
@@ -857,6 +920,7 @@ function openSettings() {
       </label>
       <button class="btn ghost" data-act="test-voice" ${hasTTS ? '' : 'disabled'}>🔊 Tester la voix</button>
       ${hasTTS && !voice ? `<p class="muted small">Aucune voix espagnole trouvée sur cet appareil : la voix par défaut sera utilisée.</p>` : ''}
+      ${hasTTS && isApple && !(voice && /premium|enhanced|améliorée|mónica|monica/i.test(voice.name)) ? `<p class="muted small voice-tip">💡 Pour une voix bien plus naturelle sur iPhone ou Mac : <b>Réglages › Accessibilité › Contenu énoncé › Voix › Espagnol › Espagne</b>, puis télécharge <b>Mónica</b> (Améliorée).</p>` : ''}
       <label class="field"><span>Thème</span>
         <select id="set-theme">${[['auto', 'Automatique (comme l\'appareil)'], ['light', 'Clair'], ['dark', 'Sombre']].map(([v, l]) => `<option value="${v}" ${v === st.theme ? 'selected' : ''}>${l}</option>`).join('')}</select>
       </label>
@@ -1135,12 +1199,15 @@ function endSort() {
 /* ---------- Événements ---------- */
 const ACTIONS = {
   start: () => startSession(S.level),
+  'w-flip': el => { el.classList.add('open'); speak(el.dataset.t); },
+  'w-next': () => renderWelcome('test'),
   'w-test': () => { finishOnboarding(); startPlacement(); },
   'w-begin': () => { finishOnboarding(); S.level = 'A1'; save(); startSession('A1'); },
   more: () => startSession(S.level, null, 5),
   'more-same': () => startSession(sess.lvl, sess.topicId, 5),
   topic: el => startSession(S.level, el.dataset.id),
   level: el => { S.level = el.dataset.id; save(); renderHome(); },
+  'all-topics': () => { showAllTopics = !showAllTopics; renderHome(); },
   settings: openSettings,
   overlay: (el, e) => { if (e.target === el) closeModal(); },
   'close-modal': closeModal,
