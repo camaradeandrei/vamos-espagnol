@@ -62,7 +62,7 @@ window.DECKS.A2 = {
     {
       id: "perfecto", name: "Passé composé (perfecto)", icon: "🔁", tense: "au passé composé (perfecto)",
       cards: [
-        ["hablar", "parler", perf("hablado"), "haber + participe. En Espagne, pour un passé lié à aujourd'hui : hoy he hablado con Ana."],
+        ["hablar", "parler", perf("hablado"), "haber + participe. En Espagne, pour un passé lié à aujourd'hui : hoy he hablado con Lucía."],
         ["comer", "manger", perf("comido"), "Participe en -ido pour les verbes en -er et -ir."],
         ["vivir", "vivre", perf("vivido"), "Le participe ne s'accorde jamais : ella ha vivido."],
         ["ir", "aller", perf("ido"), "Toujours avec haber, jamais ser : he ido = je suis allé(e)."],

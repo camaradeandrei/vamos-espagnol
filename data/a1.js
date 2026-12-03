@@ -11,7 +11,7 @@ window.DECKS.A1 = {
         ["buenas tardes", "bonjour (l'après-midi)", "Buenas tardes, ¿qué desea?", "Bonjour, que désirez-vous ?", "De l'après-midi jusqu'à la tombée de la nuit, souvent 20-21h."],
         ["buenas noches", "bonsoir / bonne nuit", "Buenas noches, hasta mañana.", "Bonne nuit, à demain.", "Sert à la fois pour saluer le soir et pour se quitter."],
         ["adiós", "au revoir", "Adiós, ¡buen viaje!", "Au revoir, bon voyage !", ""],
-        ["hasta luego", "à plus tard", "Hasta luego, Ana.", "À plus tard, Ana.", "Très courant, même si on ne se revoit pas le jour même."],
+        ["hasta luego", "à plus tard", "Hasta luego, Lucía.", "À plus tard, Lucía.", "Très courant, même si on ne se revoit pas le jour même."],
         ["hasta mañana", "à demain", "Hasta mañana, chicos.", "À demain, les jeunes.", ""],
         ["por favor", "s'il vous plaît", "Un café, por favor.", "Un café, s'il vous plaît.", ""],
         ["gracias", "merci", "Muchas gracias por todo.", "Merci beaucoup pour tout.", ""],

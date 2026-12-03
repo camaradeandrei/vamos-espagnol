@@ -217,7 +217,7 @@ window.DECKS.B1 = {
         ["apoyar", "soutenir", "Mis padres me apoyan.", "Mes parents me soutiennent.", ""],
         ["la amistad", "l'amitié", "Una amistad de muchos años.", "Une amitié de longue date.", ""],
         ["el desconocido", "l'inconnu", "No hables con desconocidos.", "Ne parle pas aux inconnus.", ""],
-        ["quedar con", "voir / retrouver (qqn)", "He quedado con Ana.", "J'ai rendez-vous avec Ana.", ""],
+        ["quedar con", "voir / retrouver (qqn)", "He quedado con Lucía.", "J'ai rendez-vous avec Lucía.", ""],
         ["invitar", "inviter / offrir", "Te invito a un café.", "Je t'offre un café.", "« Invitar » = aussi payer pour quelqu'un."],
         ["la sorpresa", "la surprise", "¡Qué sorpresa!", "Quelle surprise !", ""],
         ["cumplir años", "avoir son anniversaire", "Mañana cumplo treinta años.", "Demain, j'aurai trente ans.", "Joyeux anniversaire = ¡feliz cumpleaños!"],

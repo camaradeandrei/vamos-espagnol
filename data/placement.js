@@ -10,7 +10,7 @@ window.PLACEMENT = {
     ["« Mañana » veut dire…", "demain", "hier", "la semaine", "maintenant"]
   ],
   A2: [
-    ["Ayer ___ al cine con Ana.", "fui", "voy", "iré", "vaya"],
+    ["Ayer ___ al cine con Lucía.", "fui", "voy", "iré", "vaya"],
     ["Me ___ mucho los gatos.", "gustan", "gusta", "gusto", "gustas"],
     ["« Todavía no » veut dire…", "pas encore", "plus jamais", "déjà", "pas du tout"],
     ["Este regalo es ___ ti.", "para", "por", "a", "en"],
