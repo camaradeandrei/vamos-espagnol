@@ -44,6 +44,7 @@ js/srs.js               алгоритм интервальных повторе
 js/app.js               интерфейс, упражнения, игровые режимы
 data/a1.js … c1.js      колоды по уровням
 data/placement.js       вопросы теста уровня
+data/pieges.js          «ловушки» франкоговорящих для диагностики
 manifest.webmanifest    описание приложения для установки
 sw.js                   офлайн-кэш (service worker)
 icons/                  иконки

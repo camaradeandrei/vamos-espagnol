@@ -103,7 +103,7 @@ const defaults = () => ({
   cards: {}, xp: 0, level: 'A1',
   streak: { count: 0, last: null },
   days: {},
-  badges: {}, best: { speed: 0 }, placement: null, name: '', onboarded: false,
+  badges: {}, best: { speed: 0 }, placement: null, name: '', onboarded: false, diag: {},
   settings: { newPerDay: 10, autoAudio: true, rate: 0.9, goal: 50, theme: 'auto' }
 });
 function load() {
@@ -449,6 +449,7 @@ function renderHome() {
       <button class="game" data-act="speed"><span class="g-icon">⚡</span><b>Contrarreloj</b><span>60 secondes, un max de mots. Record : ${S.best.speed}</span></button>
       <button class="game" data-act="placement"><span class="g-icon">🧭</span><b>Test de niveau</b><span>${S.placement ? `Dernier résultat : ${S.placement.level || 'Débutant'}` : '3 minutes pour situer ton niveau'}</span></button>
       <button class="game" data-act="sort"><span class="g-icon">🧹</span><b>Tri rapide</b><span>Déjà des bases ? Marque les mots que tu connais.</span></button>
+      <button class="game g-diag" data-act="diag"><span class="g-icon">🩺</span><b>Diagnostic</b><span>${(() => { const t = diagTop()[0]; return t ? `Ton piège n°1 : ${esc(t.c.name)}` : diagTested() ? 'Aucun piège actif 🎉' : 'Tes pièges de francophone, en 2 min'; })()}</span></button>
     </div>
   </section>
 
@@ -605,6 +606,9 @@ function buildOptions(id) {
 function applyGrade(id, g) {
   const prev = S.cards[id], isNew = !prev, now = Date.now();
   const next = FSRS.next(prev, g, now);
+  const tp = CARDS[id].topic;
+  if (SUBJ_TOPICS.has(tp)) diagNote('subj', g >= 3);
+  else if (tp === 'verbos_prep') diagNote('preps', g >= 3);
   // 1re révision le lendemain ; un mot transparent deviné du premier coup peut attendre 3 jours.
   if (isNew && g > 1) next.due = Math.min(next.due, now + (g === 4 ? 3 : 1) * FSRS.DAY);
   S.cards[id] = next;
@@ -813,6 +817,7 @@ function choose(i) {
   const cur = sess.cur;
   if (cur.phase !== 'question' || !cur.options[i]) return;
   cur.picked = i; cur.ok = cur.options[i] === CARDS[cur.id].fr; cur.phase = 'answered';
+  if (CARDS[cur.id].trap) diagNote('faux', cur.ok);
   applyGrade(cur.id, cur.ok ? (cur.guess ? 4 : 3) : 1);
   renderStudy(false);
 }
@@ -820,6 +825,7 @@ function chooseGender(a) {
   const cur = sess.cur;
   if (cur.phase !== 'question' || cur.mode !== 'gender') return;
   cur.picked = a; cur.ok = a === genderInfo(CARDS[cur.id]).art; cur.phase = 'answered';
+  diagNote('genres', cur.ok);
   applyGrade(cur.id, cur.ok ? 3 : 1);
   renderStudy(false);
 }
@@ -835,6 +841,11 @@ function checkType(giveUp) {
   cur.kind = giveUp ? 'wrong' : checkAnswer(input, expected);
   cur.g = KIND_GRADE[cur.kind];
   cur.phase = 'answered';
+  // Orthographe : accent oublié, ou consonne doublée « à la française » (communicación).
+  if (!giveUp) {
+    if (cur.kind === 'accent' || (cur.kind !== 'exact' && fold(clean(input)) !== fold(clean(expected)) && collapse(input) === collapse(expected))) diagNote('ortho', false);
+    else if (cur.kind === 'exact' && /[áéíóú]/.test(expected)) diagNote('ortho', true);
+  }
   applyGrade(cur.id, cur.g);
   renderStudy(false);
 }
@@ -859,6 +870,144 @@ function insertChar(ch) {
   el.focus(); el.setSelectionRange(s + ch.length, s + ch.length);
 }
 function quit() { if (sess && sess.graded) renderSummary(); else renderHome(); }
+
+/* ---------- Diagnostic de francophone ---------- */
+const PIEGES = window.PIEGES || [];
+const DIAG_CATS = [
+  ...PIEGES,
+  { id: 'genres', icon: '🔀', name: 'Genres piégeux (el / la)', rule: "Beaucoup de noms changent de genre entre le français et l'espagnol : <i>la leche, el color, la sal, el árbol, la nariz</i>. On les entraîne dans le thème « Genres piégeux »." },
+  { id: 'faux', icon: '⚠️', name: 'Faux amis', rule: "Des mots qui ressemblent au français mais veulent dire autre chose : <i>embarazada</i> = enceinte, <i>constipado</i> = enrhumé. On les entraîne dans le thème « Faux amis »." }
+];
+const SUBJ_TOPICS = new Set(['disparadores', 'subjuntivo', 'imp_subj', 'subj_pas', 'plusc_subj']);
+const catById = id => DIAG_CATS.find(c => c.id === id);
+// Les anciennes réponses comptent un peu moins que les récentes.
+function diagNote(cat, ok) {
+  if (!S.diag) S.diag = {};
+  const d = S.diag[cat] || (S.diag[cat] = { ok: 0, ko: 0, at: 0 });
+  d.ok *= 0.92; d.ko *= 0.92;
+  if (ok) d.ok++; else d.ko++;
+  d.at = Date.now();
+}
+function diagOf(cat) {
+  const d = (S.diag || {})[cat] || { ok: 0, ko: 0 }, n = d.ok + d.ko, m = (d.ok + 0.5) / (n + 1);
+  const status = n < 1.5 ? 'new' : m < 0.6 ? 'trap' : m < 0.8 ? 'watch' : 'ok';
+  return { n, m, status };
+}
+const DIAG_LABEL = { new: '⚪ Pas encore testé', trap: '🔴 Piège actif', watch: '🟡 À surveiller', ok: '🟢 Maîtrisé' };
+const diagTop = () => DIAG_CATS.map(c => ({ c, d: diagOf(c.id) })).filter(x => x.d.status === 'trap' || x.d.status === 'watch').sort((a, b) => a.d.m - b.d.m);
+const diagTested = () => DIAG_CATS.some(c => diagOf(c.id).status !== 'new');
+const collapse = s => fold(clean(s)).replace(/(.)\1/g, '$1');
+
+function renderDiag() {
+  stopGame();
+  screen = 'diag'; sess = null;
+  const tested = diagTested(), top = diagTop().slice(0, 3);
+  app.innerHTML = `<div class="diag pop">
+    <div class="diag-head"><button class="icon-btn" data-act="home" aria-label="Retour">←</button><h1>🩺 Ton diagnostic</h1></div>
+    ${!tested ? `<section class="hero">
+      <p>Les francophones font tous les mêmes erreurs en espagnol : <b>ser / estar</b>, <b>por / para</b>, <i>cuando</i> + futur, <i>me gusta</i>… En 2 minutes, on repère <b>les tiennes</b>.
+      Ensuite, ¡Vamos! les suit pendant tes séances et te propose un entraînement ciblé.</p>
+      <button class="btn primary big" data-act="diag-express">Lancer le diagnostic express (2 min)</button>
+    </section>`
+    : `<h2>Tes pièges du moment</h2>
+      ${top.length ? `<div class="d-top">${top.map(({ c, d }, k) => `<div class="d-card ${d.status}">
+        <div class="d-rank">${k + 1}</div>
+        <div class="d-main"><b>${c.icon} ${esc(c.name)}</b><span class="t-bar"><i style="width:${Math.round(100 * d.m)}%"></i></span><small>${DIAG_LABEL[d.status]} · ${Math.round(100 * d.m)} % de réussite</small></div>
+        <button class="btn primary" data-act="drill" data-id="${c.id}">S'entraîner</button>
+      </div>`).join('')}</div>`
+      : `<div class="advice">🎉 Aucun piège actif pour l'instant. Continue tes séances : ¡Vamos! surveille tes erreurs en continu.</div>`}`}
+    <h2>Tous les pièges</h2>
+    <div class="d-list">${DIAG_CATS.map(c => { const d = diagOf(c.id); return `<button class="d-row ${d.status}" data-act="drill" data-id="${c.id}">
+      <span class="t-icon">${c.icon}</span>
+      <span class="t-main"><span class="t-name">${esc(c.name)}</span><span class="t-bar"><i style="width:${d.status === 'new' ? 0 : Math.round(100 * d.m)}%"></i></span></span>
+      <span class="d-st">${DIAG_LABEL[d.status].split(' ')[0]}</span>
+    </button>`; }).join('')}</div>
+    <p class="muted small">🔴 piège actif · 🟡 à surveiller · 🟢 maîtrisé · ⚪ pas encore testé. Les erreurs faites pendant les séances (genres, faux amis, accents, subjonctif…) sont comptées automatiquement.</p>
+    ${tested ? `<button class="btn ghost" data-act="diag-express">🔄 Refaire le diagnostic express</button>` : ''}
+  </div>`;
+}
+
+function startDrill(catId) {
+  const cat = catById(catId);
+  if (!cat) return;
+  if (!cat.items) {
+    // Genres et faux amis : on lance une séance sur le thème correspondant.
+    const find = pre => { for (const l of [S.level, 'A1']) { const t = (TOPICS[l] || []).find(x => x.id.startsWith(pre)); if (t) return [l, t.id]; } return null; };
+    const lt = find(catId === 'genres' ? 'generos' : 'falsos');
+    if (lt) startSession(lt[0], lt[1], 5);
+    return;
+  }
+  const items = shuffle(cat.items.slice()).slice(0, 8).map(it => ({ cat: catId, it }));
+  runDrill(items, false);
+}
+function startExpress() {
+  const items = shuffle(PIEGES.flatMap(p => shuffle(p.items.slice()).slice(0, 2).map(it => ({ cat: p.id, it }))));
+  runDrill(items, true);
+}
+function runDrill(items, express) {
+  stopGame();
+  game = { type: 'drill', express, items: items.map(({ cat, it: [q, a, w, why] }) => ({ cat, q, a, why, opts: shuffle([a, ...w]) })), i: 0, ok: 0, answered: false, picked: -1,
+    before: express ? null : diagOf(items[0].cat).m };
+  screen = 'drill';
+  renderDrill();
+}
+const optLabel = o => o === '∅' ? '∅ (rien)' : o;
+function renderDrill() {
+  const g = game, it = g.items[g.i], cat = catById(it.cat), ans = g.answered, ok = ans && it.opts[g.picked] === it.a;
+  const pct = Math.round(100 * (g.i + (ans ? 1 : 0)) / g.items.length);
+  const blank = `<span class="blank ${ans ? 'filled' : ''}">${ans ? esc(it.a === '∅' ? '—' : it.a) : '&nbsp;'}</span>`;
+  const q = it.q.includes('___') ? `<div class="cloze">${esc(it.q).replace('___', blank)}</div>` : `<div class="prompt-fr">${esc(it.q)}</div>`;
+  app.innerHTML = `<div class="study">
+    ${gameTop(`${g.i + 1}/${g.items.length}`, pct)}
+    <div class="card pop">
+      <div class="tag"><span class="tag-mode">${g.express ? '🩺 Diagnostic express' : '🎯 Entraînement ciblé'}</span><span>${cat.icon} ${esc(cat.name)}</span></div>
+      ${q}
+      <div class="options">${it.opts.map((o, i) => {
+        const cls = !ans ? '' : o === it.a ? 'right' : i === g.picked ? 'wrong' : 'dim';
+        return `<button class="option ${cls}" data-act="drill-pick" data-i="${i}" ${ans ? 'disabled' : ''}><kbd>${i + 1}</kbd><span>${esc(optLabel(o))}</span></button>`;
+      }).join('')}</div>
+      ${ans ? `<div class="reveal"><div class="tip"><b>💡</b>${esc(it.why)}</div>${!ok && !g.express ? `<div class="tip p-rule"><b>📌 La règle :</b> ${cat.rule}</div>` : ''}</div>` : ''}
+    </div>
+    <div class="actions">${ans
+      ? `<div class="feedback ${ok ? 'ok' : 'ko'}">${ok ? '¡Correcto! 🎉' : g.picked < 0 ? `Réponse : ${esc(optLabel(it.a))}` : 'Piège ! Regarde l\'explication.'}</div>
+         <button class="btn primary big" data-act="drill-next">Continuer <kbd>Entrée</kbd></button>`
+      : `<button class="btn ghost" data-act="drill-pick" data-i="-1">Je ne sais pas</button>`}</div>
+  </div>`;
+}
+function pickDrill(i) {
+  const g = game;
+  if (!g || g.type !== 'drill' || g.answered) return;
+  const it = g.items[g.i], ok = i >= 0 && it.opts[i] === it.a;
+  g.answered = true; g.picked = i;
+  diagNote(it.cat, ok);
+  if (ok) { g.ok++; addXP(4); } else buzz([30, 40, 30]);
+  bumpStreak(); save();
+  if (it.q.includes('___') && S.settings.autoAudio) speak(it.q.replace('___', it.a === '∅' ? '' : it.a).replace(/\s+/g, ' '));
+  renderDrill();
+}
+function drillNext() {
+  const g = game;
+  if (!g || g.type !== 'drill' || !g.answered) return;
+  g.i++; g.answered = false; g.picked = -1;
+  if (g.i < g.items.length) return renderDrill();
+  if (g.express) { game = null; renderDiag(); toast('🩺 Diagnostic prêt !'); return; }
+  const cat = catById(g.items[0].cat), after = diagOf(cat.id), n = g.items.length;
+  const badges = checkBadges();
+  game = null; screen = 'gameEnd';
+  if (g.ok >= n - 1) setTimeout(confetti, 150);
+  app.innerHTML = `<div class="summary pop">
+    <div class="sum-emoji">${g.ok === n ? '🏆' : g.ok >= n - 2 ? '🎯' : '💪'}</div>
+    <h1>${cat.icon} ${esc(cat.name)} : ${g.ok}/${n}</h1>
+    <p class="hero-sub">Réussite sur ce piège : <b>${Math.round(100 * g.before)} % → ${Math.round(100 * after.m)} %</b> · ${DIAG_LABEL[after.status]}</p>
+    <div class="advice"><b>📌 À retenir :</b> ${cat.rule}</div>
+    ${badgeChips(badges)}
+    <div class="actions">
+      <button class="btn primary big" data-act="drill" data-id="${cat.id}">Encore une série</button>
+      <button class="btn ghost" data-act="diag">🩺 Mon diagnostic</button>
+      <button class="btn ghost" data-act="home">Retour à l'accueil <kbd>Entrée</kbd></button>
+    </div>
+  </div>`;
+}
 
 /* ---------- Bilan ---------- */
 function tomorrowHTML() {
@@ -1234,13 +1383,18 @@ const ACTIONS = {
   placement: startPlacement,
   'pl-pick': el => pickPlacement(+el.dataset.i),
   sort: startSort,
+  diag: renderDiag,
+  'diag-express': startExpress,
+  drill: el => startDrill(el.dataset.id),
+  'drill-pick': el => pickDrill(+el.dataset.i),
+  'drill-next': drillNext,
   'go-level': el => { S.level = el.dataset.id; save(); startSession(S.level); },
   'sort-level': el => { S.level = el.dataset.id; save(); startSort(); },
   'sort-yes': () => sortAnswer('yes'),
   'sort-confirm': () => sortAnswer('confirm'),
   'sort-no': () => sortAnswer('no'),
   'sort-end': () => endSort(),
-  'game-quit': () => { if (game && game.type === 'sort' && game.known) endSort(); else renderHome(); }
+  'game-quit': () => { if (game && game.type === 'sort' && game.known) endSort(); else if (game && game.type === 'drill') renderDiag(); else renderHome(); }
 };
 document.addEventListener('submit', e => {
   if (e.target.dataset.form === 'name') { e.preventDefault(); submitName(); }
@@ -1257,6 +1411,7 @@ document.addEventListener('keydown', e => {
     const n = /^[1-4]$/.test(e.key) ? +e.key : 0;
     if (game.type === 'speed' && n) pickSpeed(n - 1);
     if (game.type === 'placement' && n) pickPlacement(n - 1);
+    if (game.type === 'drill') { if (n && !game.answered) pickDrill(n - 1); else if ((e.key === 'Enter' || e.key === ' ') && game.answered) { e.preventDefault(); drillNext(); } }
     if (game.type === 'sort') {
       if (e.key === '1' || e.key === 'ArrowRight') sortAnswer(game.phase === 'q' ? 'yes' : 'confirm');
       else if (e.key === '2' || e.key === 'ArrowLeft') sortAnswer('no');

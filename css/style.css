@@ -107,7 +107,7 @@ mark { background: var(--accent-bg); color: inherit; border-radius: 4px; padding
 .link-btn:hover { text-decoration: underline; }
 
 /* ---------- Modes de jeu ---------- */
-.games { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.games { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
 .game {
   display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; padding: 14px;
   background: var(--surface); border: 1.5px solid var(--line); border-radius: 16px;
@@ -468,3 +468,29 @@ button { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
   kbd, .foot { display: none !important; }
 }
 .nw { white-space: nowrap; }
+
+/* ---------- Diagnostic ---------- */
+.game.g-diag { border-color: var(--accent); background: linear-gradient(135deg, var(--surface) 0%, var(--accent-bg) 160%); }
+.diag { display: flex; flex-direction: column; gap: 4px; padding-bottom: 24px; }
+.diag-head { display: flex; align-items: center; gap: 12px; margin: 8px 0 10px; }
+.diag-head h1 { font: 800 26px/1.1 var(--display); margin: 0; }
+.diag .hero p { margin: 0 0 16px; }
+.d-top { display: grid; gap: 10px; }
+.d-card { display: flex; align-items: center; gap: 12px; background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 12px 14px; }
+.d-card.trap { border-color: var(--bad); background: linear-gradient(135deg, var(--surface) 0%, var(--bad-bg) 160%); }
+.d-card.watch { border-color: var(--accent); }
+.d-rank { font: 800 22px/1 var(--display); color: var(--primary); width: 22px; text-align: center; flex: none; }
+.d-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+.d-main small { color: var(--muted); font-size: 12px; }
+.d-card .btn { flex: none; padding: 10px 14px; }
+.d-list { display: grid; gap: 8px; }
+.d-row { display: flex; align-items: center; gap: 14px; text-align: left; width: 100%; background: var(--surface); border: 1px solid var(--line); border-radius: 16px; padding: 12px 14px; color: var(--ink); font: inherit; cursor: pointer; }
+.d-row:hover { border-color: var(--primary); }
+.d-row.trap .t-bar i { background: var(--bad); }
+.d-row.watch .t-bar i { background: var(--accent); }
+.d-row.ok .t-bar i { background: var(--good); }
+.d-st { font-size: 16px; flex: none; }
+.diag > .muted { margin: 12px 0; }
+.tip.p-rule { border-left-color: var(--primary); background: var(--surface-2); }
+.d-card.trap .t-bar i { background: var(--bad); }
+.d-card.watch .t-bar i { background: var(--accent); }
