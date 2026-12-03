@@ -71,7 +71,7 @@ const defaults = () => ({
   cards: {}, xp: 0, level: 'A1',
   streak: { count: 0, last: null },
   days: {},
-  badges: {}, best: { speed: 0 }, placement: null,
+  badges: {}, best: { speed: 0 }, placement: null, name: '', onboarded: false,
   settings: { newPerDay: 10, autoAudio: true, rate: 0.9, goal: 50, theme: 'auto' }
 });
 function load() {
@@ -295,7 +295,54 @@ const tagHTML = (c, label) => { const t = topicOf(c.id); return `<div class="tag
 /* ---------- Accueil ---------- */
 let screen = 'home', sess = null;
 
+/* ---------- Accueil d'un nouvel utilisateur : prénom puis test de niveau ---------- */
+const hasProgress = () => Object.keys(S.cards).length > 0 || !!S.placement;
+function renderWelcome(step = 'name') {
+  stopGame();
+  screen = 'welcome'; sess = null;
+  if (step === 'name') {
+    app.innerHTML = `<div class="welcome pop">
+      <div class="w-logo">¡Vamos!</div>
+      <p class="w-tag">L'espagnol d'Espagne, pensé pour les francophones.</p>
+      <form class="w-card" data-form="name">
+        <h1>¡Hola! 👋<br>Comment tu t'appelles ?</h1>
+        <input id="w-name" class="w-input" type="text" maxlength="30" autocomplete="given-name" autocapitalize="words"
+          placeholder="Ton prénom" value="${esc(S.name)}" aria-label="Ton prénom">
+        <button class="btn primary big" type="submit">Continuer →</button>
+      </form>
+      <p class="muted small">Ton prénom reste sur cet appareil.</p>
+    </div>`;
+    const inp = $('#w-name'); setTimeout(() => inp && inp.focus(), 50);
+    return;
+  }
+  app.innerHTML = `<div class="welcome pop">
+    <div class="sum-emoji">🧭</div>
+    <h1>Encantado, ${esc(S.name)} !</h1>
+    <p class="hero-sub">Pour ne pas perdre de temps avec ce que tu sais déjà, fais le <b>test de niveau</b> :
+      3 minutes, de A1 à C1. On te placera directement au bon niveau.</p>
+    <div class="w-steps">
+      <div><b>~3 min</b><span>questions à choix</span></div>
+      <div><b>A1 → C1</b><span>ça s'arrête à ta limite</span></div>
+      <div><b>0 stress</b><span>« Je ne sais pas » est permis</span></div>
+    </div>
+    <div class="actions">
+      <button class="btn primary big" data-act="w-test">🧭 Faire le test (3 min)</button>
+      <button class="btn ghost" data-act="w-begin">Je débute complètement → A1</button>
+    </div>
+  </div>`;
+}
+function submitName() {
+  const v = ($('#w-name')?.value || '').trim().replace(/\s+/g, ' ').slice(0, 30);
+  if (!v) { const i = $('#w-name'); i.classList.remove('shake'); void i.offsetWidth; i.classList.add('shake'); i.focus(); return; }
+  S.name = v.charAt(0).toUpperCase() + v.slice(1);
+  // Utilisateur déjà en cours d'apprentissage : on ne lui repropose pas le test.
+  if (hasProgress()) { S.onboarded = true; save(); renderHome(); toast(`¡Hola, ${S.name}! 👋`); return; }
+  save(); renderWelcome('test');
+}
+const finishOnboarding = () => { S.onboarded = true; save(); };
+
 function renderHome() {
+  if (!S.onboarded) return renderWelcome(S.name && !hasProgress() ? 'test' : 'name');
   stopGame();
   screen = 'home'; sess = null;
   const pl = playerLevel(), goal = S.settings.goal, goalPct = Math.min(100, Math.round(100 * today().xp / goal));
@@ -332,7 +379,7 @@ function renderHome() {
   </section>
 
   <section class="hero">
-    <div class="hero-head"><span class="badge">${lvl}</span><h1>${todo ? '¡Hola! Ta séance du jour' : '¡Todo listo! ✨'}</h1></div>
+    <div class="hero-head"><span class="badge">${lvl}</span><h1>${todo ? `¡Hola${S.name ? ', ' + esc(S.name) : ''}! Ta séance du jour` : `¡Todo listo${S.name ? ', ' + esc(S.name) : ''}! ✨`}</h1></div>
     ${todo ? `
       <p class="hero-sub"><b>${st.due}</b> à réviser · <b>${newLeft}</b> nouveaux mots · ≈ ${mins} min</p>
       <button class="btn primary big" data-act="start">Commencer la séance →</button>
@@ -795,6 +842,9 @@ function openSettings() {
   modalRoot.innerHTML = `<div class="overlay" data-act="overlay">
     <div class="modal pop" role="dialog" aria-modal="true" aria-labelledby="set-title">
       <div class="modal-head"><h2 id="set-title">Réglages</h2><button class="icon-btn" data-act="close-modal" aria-label="Fermer">✕</button></div>
+      <label class="field"><span>Ton prénom</span>
+        <input type="text" id="set-name" maxlength="30" value="${esc(S.name)}" autocomplete="given-name">
+      </label>
       <label class="field"><span>Nouveaux mots par jour</span>
         <select id="set-new">${[5, 10, 15, 20, 30].map(n => `<option ${n === st.newPerDay ? 'selected' : ''}>${n}</option>`).join('')}</select>
       </label>
@@ -823,6 +873,7 @@ function openSettings() {
 }
 modalRoot.addEventListener('change', e => {
   const t = e.target;
+  if (t.id === 'set-name') { const v = t.value.trim().slice(0, 30); if (v) S.name = v; else t.value = S.name; }
   if (t.id === 'set-new') S.settings.newPerDay = +t.value;
   if (t.id === 'set-goal') S.settings.goal = +t.value;
   if (t.id === 'set-audio') S.settings.autoAudio = t.checked;
@@ -1009,7 +1060,7 @@ function endPlacement() {
     : `Bravo ! Les cours ${next ? next.id : ''} arrivent bientôt. En attendant, le <b>tri rapide ${target}</b> consolide tes bases en quelques minutes.`;
   app.innerHTML = `<div class="summary pop">
     <div class="sum-emoji">🧭</div>
-    <h1>Ton niveau : ${result ? `${result}` : 'Débutant'}</h1>
+    <h1>${S.name ? esc(S.name) + ', ton' : 'Ton'} niveau : ${result ? `${result}` : 'Débutant'}</h1>
     <p class="hero-sub">${result ? esc(LEVELS.find(l => l.id === result).name) + ' — ' : ''}estimation sur ${Object.keys(scores).length * 6} questions.</p>
     <div class="pl-scores">${PL_LEVELS.map(l => `<div class="pl-row ${scores[l] >= 5 ? 'pass' : scores[l] !== undefined ? 'fail' : 'skip'}">
       <span>${l}</span><span class="t-bar"><i style="width:${Math.round(100 * (scores[l] || 0) / 6)}%"></i></span><b>${scores[l] !== undefined ? scores[l] + '/6' : '—'}</b></div>`).join('')}</div>
@@ -1084,6 +1135,8 @@ function endSort() {
 /* ---------- Événements ---------- */
 const ACTIONS = {
   start: () => startSession(S.level),
+  'w-test': () => { finishOnboarding(); startPlacement(); },
+  'w-begin': () => { finishOnboarding(); S.level = 'A1'; save(); startSession('A1'); },
   more: () => startSession(S.level, null, 5),
   'more-same': () => startSession(sess.lvl, sess.topicId, 5),
   topic: el => startSession(S.level, el.dataset.id),
@@ -1122,6 +1175,9 @@ const ACTIONS = {
   'sort-end': () => endSort(),
   'game-quit': () => { if (game && game.type === 'sort' && game.known) endSort(); else renderHome(); }
 };
+document.addEventListener('submit', e => {
+  if (e.target.dataset.form === 'name') { e.preventDefault(); submitName(); }
+});
 document.addEventListener('click', e => {
   const el = e.target.closest('[data-act]');
   if (el && ACTIONS[el.dataset.act]) ACTIONS[el.dataset.act](el, e);

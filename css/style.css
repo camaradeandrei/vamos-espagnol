@@ -407,3 +407,26 @@ button { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
   .grade { font-size: 13px; }
 }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+
+/* ---------- Accueil (prénom + test) ---------- */
+.welcome { text-align: center; padding-top: 48px; display: flex; flex-direction: column; gap: 14px; min-height: calc(100dvh - 48px); }
+.welcome h1 { font: 800 28px/1.15 var(--display); margin: 0; letter-spacing: -.01em; }
+.welcome .hero-sub { margin: 0; }
+.w-logo { font: 800 52px/1 var(--display); color: var(--primary); letter-spacing: -.02em; }
+.w-tag { color: var(--muted); margin: -4px 0 12px; }
+.w-card {
+  display: flex; flex-direction: column; gap: 16px; text-align: left;
+  background: linear-gradient(135deg, var(--surface) 0%, var(--accent-bg) 140%);
+  border: 1px solid var(--line); border-radius: var(--radius); padding: 24px; box-shadow: var(--shadow);
+}
+.w-input, .field input[type=text] {
+  font: 600 20px/1.2 var(--font); padding: 14px 16px; border-radius: 14px; border: 2px solid var(--line);
+  background: var(--surface); color: var(--ink); width: 100%; box-sizing: border-box;
+}
+.field input[type=text] { font-size: 16px; font-weight: 500; padding: 10px 12px; border-width: 1px; border-radius: 12px; background: var(--surface-2); }
+.w-input:focus, .field input[type=text]:focus { outline: none; border-color: var(--primary); }
+.w-input.shake { animation: shake .4s ease; border-color: var(--bad); }
+.w-steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 6px 0; }
+.w-steps div { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 12px 8px; display: flex; flex-direction: column; gap: 4px; }
+.w-steps b { font-size: 15px; } .w-steps span { font-size: 12px; color: var(--muted); }
+.welcome .actions { margin-top: 8px; }
