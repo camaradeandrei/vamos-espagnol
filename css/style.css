@@ -626,3 +626,13 @@ button { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
 .dg-note mark { background: none; color: var(--bad); text-decoration: underline wavy; text-underline-offset: 3px; }
 .dg-best mark { color: var(--good); text-decoration: underline; }
 .dg-clave + .actions { margin-top: 18px; }
+
+/* ---------- Écoute ---------- */
+.game.g-ear { border-color: var(--easy); background: linear-gradient(135deg, var(--surface) 0%, var(--easy-bg) 160%); }
+.e-play { display: flex; flex-direction: column; align-items: center; gap: 14px; margin: 8px 0; }
+.e-play .btn { flex: none; padding: 8px 16px; }
+.ear .option small { display: block; font-weight: 400; }
+.ear .dg-note { text-align: left; margin-top: 12px; }
+.e-num { font: 800 30px/1.2 var(--display) !important; }
+.e-dict { font-size: 19px !important; font-weight: 600; }
+.e-tips { text-align: left; padding-left: 20px; display: grid; gap: 10px; }

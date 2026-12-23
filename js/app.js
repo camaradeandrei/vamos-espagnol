@@ -103,7 +103,7 @@ const defaults = () => ({
   cards: {}, xp: 0, level: 'A1',
   streak: { count: 0, last: null },
   days: {},
-  badges: {}, best: { speed: 0 }, placement: null, name: '', onboarded: false, diag: {}, stories: {}, pron: {}, verbs: {}, dial: {},
+  badges: {}, best: { speed: 0 }, placement: null, name: '', onboarded: false, diag: {}, stories: {}, pron: {}, verbs: {}, dial: {}, ear: {},
   settings: { newPerDay: 10, autoAudio: true, rate: 0.9, goal: 50, theme: 'auto' }
 });
 function load() {
@@ -184,6 +184,7 @@ const BADGES = [
   { id: 'reader5', icon: '📚', name: 'Rat de bibliothèque', desc: 'Lire 5 histoires' },
   { id: 'talk', icon: '💬', name: 'Débrouille', desc: 'Terminer 3 dialogues' },
   { id: 'talk5', icon: '🎭', name: 'Sans filet', desc: 'Réussir 3 dialogues sans filet (2 étoiles et plus)' },
+  { id: 'ear', icon: '👂', name: 'Fine oreille', desc: 'Atteindre la vitesse « Naturel » dans 2 exercices d\'écoute' },
   { id: 'verbs', icon: '⚙️', name: 'Mécanicien', desc: '30 verbes-temps solides dans l\'atelier' },
   { id: 'voice', icon: '🎤', name: 'Bonne voix', desc: 'Réussir 80 % d\'un module de prononciation' }
 ];
@@ -201,6 +202,7 @@ function checkBadges(ctx = {}) {
     speed20: S.best.speed >= 20, test: !!S.placement,
     reader: Object.keys(S.stories || {}).length >= 1, reader5: Object.keys(S.stories || {}).length >= 5,
     talk: Object.values(S.dial || {}).filter(d => d.s || d.w).length >= 3, talk5: Object.values(S.dial || {}).filter(d => d.w >= 2).length >= 3,
+    ear: Object.values(S.ear || {}).filter(e => e.v >= 2).length >= 2,
     voice: Object.values(S.pron || {}).some(p => p.pct >= 80)
   };
   const fresh = BADGES.filter(b => rules[b.id] && !S.badges[b.id]);
@@ -474,6 +476,7 @@ function renderHome() {
       <button class="game" data-act="sort"><span class="g-icon">🧹</span><b>Tri rapide</b><span>Déjà des bases ? Marque les mots que tu connais.</span></button>
       <button class="game g-story" data-act="stories"><span class="g-icon">📖</span><b>Histoires</b><span>${(() => { const n = nextStory(); return n ? `Prête pour toi : ${esc(n.title)}` : "L'aventure de Léa en Espagne"; })()}</span></button>
       <button class="game g-pron" data-act="pron"><span class="g-icon">🗣️</span><b>Prononciation</b><span>r roulé, jota, « th »… avec ton micro</span></button>
+      <button class="game g-ear" data-act="ear"><span class="g-icon">👂</span><b>Écoute</b><span>Mots jumeaux, nombres, dictées, annonces</span></button>
       <button class="game g-diag" data-act="diag"><span class="g-icon">🩺</span><b>Diagnostic</b><span>${(() => { const t = diagTop()[0]; return t ? `Ton piège n°1 : ${esc(t.c.name)}` : diagTested() ? 'Aucun piège actif 🎉' : 'Tes pièges de francophone, en 2 min'; })()}</span></button>
     </div>
   </section>
@@ -1525,10 +1528,193 @@ function endStory() {
   </div>`;
 }
 
+/* ---------- Écoute : Entraîne ton oreille ---------- */
+const EAR_RATES = [0.75, 0.9, 1.05, 1.2], EAR_SPEED = ['🐢 Lent', '🚶 Tranquille', '🏃 Naturel', '🚀 Rapide'];
+const EAR_MODS = [
+  { id: 'pares', icon: '👯', name: 'Mots jumeaux', desc: 'pero ou perro ? hablo ou habló ?', n: 10 },
+  { id: 'nums', icon: '🔢', name: 'Nombres au vol', desc: 'Prix, heures, dates, téléphones', n: 8 },
+  { id: 'dict', icon: '✍️', name: 'Dictée', desc: 'Écris la phrase que tu entends', n: 6 },
+  { id: 'avisos', icon: '📢', name: 'Annonces & messages', desc: 'Gare, répondeur, radio : comprends l\'essentiel', n: 5 }
+];
+let eGame = null;
+const eState = id => (S.ear || {})[id] || { v: 1, n: 0 };
+const eSpain = () => !!voice && /^es[-_]ES/i.test(voice.lang);
+
+/* Nombres → mots. masc : devant un nom masculin (veintiún euros). */
+const N_UNI = ['cero', 'uno', 'dos', 'tres', 'cuatro', 'cinco', 'seis', 'siete', 'ocho', 'nueve', 'diez', 'once', 'doce', 'trece', 'catorce', 'quince', 'dieciséis', 'diecisiete', 'dieciocho', 'diecinueve', 'veinte', 'veintiuno', 'veintidós', 'veintitrés', 'veinticuatro', 'veinticinco', 'veintiséis', 'veintisiete', 'veintiocho', 'veintinueve'];
+const N_DEC = [, , , 'treinta', 'cuarenta', 'cincuenta', 'sesenta', 'setenta', 'ochenta', 'noventa'];
+const N_CEN = [, 'ciento', 'doscientos', 'trescientos', 'cuatrocientos', 'quinientos', 'seiscientos', 'setecientos', 'ochocientos', 'novecientos'];
+function numEs(n, masc) {
+  if (n >= 1000) { const m = Math.floor(n / 1000), r = n % 1000; return (m === 1 ? 'mil' : numEs(m, true) + ' mil') + (r ? ' ' + numEs(r, masc) : ''); }
+  if (n === 100) return 'cien';
+  if (n > 100) return N_CEN[Math.floor(n / 100)] + (n % 100 ? ' ' + numEs(n % 100, masc) : '');
+  if (n >= 30) return N_DEC[Math.floor(n / 10)] + (n % 10 ? ' y ' + numEs(n % 10, masc) : '');
+  return masc && n === 1 ? 'un' : masc && n === 21 ? 'veintiún' : N_UNI[n];
+}
+function timeEs(h, m) {
+  const past = m <= 30, H = past ? h : h % 12 + 1, x = past ? m : 60 - m;
+  return `${H === 1 ? 'la una' : 'las ' + N_UNI[H]}${x ? (past ? ' y ' : ' menos ') + (x === 15 ? 'cuarto' : x === 30 ? 'media' : N_UNI[x]) : past ? ' en punto' : ''}`;
+}
+const MESES = ['enero', 'febrero', 'marzo', 'abril', 'mayo', 'junio', 'julio', 'agosto', 'septiembre', 'octubre', 'noviembre', 'diciembre'];
+const rnd = n => Math.floor(Math.random() * n), pickOf = a => a[rnd(a.length)];
+const pad2 = n => String(n).padStart(2, '0');
+// Les nombres que les francophones confondent sortent plus souvent.
+const trapNum = () => Math.random() < 0.5 ? pickOf([2, 12, 3, 13, 6, 7, 60, 70, 61, 71, 62, 72, 66, 67, 76, 77, 15, 50, 5]) : 2 + rnd(97);
+const NUM_GEN = {
+  prix: () => { const e = trapNum(), c = pickOf([0, 0, 20, 50, 60, 70, 75, 95]); return { es: `${pickOf(['Son', 'En total son', 'Cuesta'])} ${numEs(e, true)} euros${c ? ' con ' + numEs(c) : ''}.`, show: `${e}${c ? ',' + pad2(c) : ''} €`, ask: 'Quel est le prix ?', ph: 'ex. : 12,50', key: 'n', val: e + c / 100 }; },
+  heure: () => { const h = 1 + rnd(12), m = 5 * rnd(12); return { es: `${pickOf(['El tren sale a', 'Quedamos a', 'La película empieza a'])} ${timeEs(h, m)}.`, show: `${h}:${pad2(m)}`, ask: 'À quelle heure ?', ph: 'ex. : 9:45', key: 'h', val: (h % 12) * 60 + m }; },
+  date: () => { const d = 1 + rnd(28), m = rnd(12); return { es: `${pickOf(['La cita es el', 'Mi cumpleaños es el', 'El concierto es el'])} ${numEs(d)} de ${MESES[m]}.`, show: `${d}/${m + 1}`, ask: 'Quelle date ? (jour/mois)', ph: 'ex. : 23/7', key: 'd', val: `${d}/${m + 1}` }; },
+  tel: () => { const g = [600 + rnd(100), 10 + rnd(90), 10 + rnd(90), 10 + rnd(90)]; return { es: `Mi número es el ${String(g[0]).split('').map(x => N_UNI[+x]).join(' ')}, ${g.slice(1).map(x => numEs(x)).join(', ')}.`, show: g.join(' '), ask: 'Quel numéro de téléphone ?', ph: '9 chiffres', key: 't', val: g.join('') }; },
+  annee: () => { const y = Math.random() < 0.6 ? 1930 + rnd(70) : 2000 + rnd(27); return { es: `${pickOf(['Nació en', 'La casa es de', 'Llegaron a España en'])} ${numEs(y)}.`, show: String(y), ask: 'Quelle année ?', ph: 'ex. : 1987', key: 'n', val: y }; },
+  grand: () => { const rent = Math.random() < 0.5, x = rent ? 10 * (45 + rnd(120)) : 1000 * (90 + rnd(400)); return { es: rent ? `El alquiler es de ${numEs(x, true)} euros al mes.` : `El piso cuesta ${numEs(x, true)} euros.`, show: x.toLocaleString('fr-FR') + ' €', ask: 'Quel est le prix ?', ph: 'ex. : 125000', key: 'n', val: x }; }
+};
+// Lit une réponse chiffrée ; « 1.250 » et « 1 250 » = 1250, « 12,5 » = 12,50.
+function numOk(it, raw) {
+  const s = raw.trim().replace(/€|euros?/gi, '').trim();
+  if (it.key === 't') return s.replace(/\D/g, '').replace(/^34(?=\d{9}$)/, '') === it.val;
+  if (it.key === 'd') { const p = s.match(/\d+/g) || []; return p.length >= 2 && `${+p[0]}/${+p[1]}` === it.val; }
+  if (it.key === 'h') { const p = s.match(/^(\d{1,2})\D*(\d{2})?\D*$/) || (s.match(/^(\d{1,2})(\d{2})$/)); return !!p && +p[1] <= 24 && (+p[1] % 12) * 60 + +(p[2] || 0) === it.val; }
+  const t = s.replace(/[\s\u00a0\u202f']/g, '').replace(/[.,](?=\d{3}(\D|$))/g, '').replace(',', '.');
+  return /^\d+(\.\d+)?$/.test(t) && Math.abs(+t - it.val) < 0.001;
+}
+
+function eItems(mod) {
+  const lv = Math.max(0, reachedLevel()), upto = LEVELS.slice(0, lv + 1).map(l => l.id), n = EAR_MODS.find(m => m.id === mod).n;
+  if (mod === 'pares') return shuffle((window.PARES || []).filter(p => !p[5] || eSpain())).slice(0, n).map(([a, b, fa, fb, tip]) => {
+    const k = rnd(2); return { es: [a, b][k], opts: shuffle([[a, fa], [b, fb]]), a: [a, b][k], show: [a, b][k], tip };
+  });
+  if (mod === 'nums') { const kinds = lv >= 2 ? ['prix', 'heure', 'date', 'tel', 'annee', 'grand'] : lv === 1 ? ['prix', 'heure', 'date', 'tel', 'annee'] : ['prix', 'heure', 'date'];
+    return Array.from({ length: n }, (_, i) => NUM_GEN[kinds[i % kinds.length]]()).sort(() => Math.random() - 0.5); }
+  if (mod === 'dict') {
+    // D'abord des phrases dont le mot a déjà été vu, plus longues quand le niveau monte.
+    const all = shuffle(Object.values(CARDS).filter(c => c.ex && upto.includes(c.level) && !/[\d/()…]/.test(c.ex) && c.ex.split(' ').length >= (lv ? 4 : 3)));
+    const seen = all.filter(c => S.cards[c.id]), top = all.filter(c => !S.cards[c.id] && c.level === upto[lv]);
+    return [...new Map([...seen.slice(0, 4), ...top, ...all].map(c => [c.ex, c])).values()].slice(0, n).map(c => ({ es: c.ex, fr: c.exFr, show: c.ex, vk: rnd(3) }));
+  }
+  // Annonces : les moins réussies et les moins récentes d'abord, jusqu'à un niveau au-dessus.
+  const okLv = LEVELS.slice(0, lv + 2).map(l => l.id), hist = eState('avisos').seen || {};
+  return shuffle((window.AVISOS || []).filter(a => okLv.includes(a[1]))).sort((a, b) => (hist[a[0]] || 0) - (hist[b[0]] || 0)).slice(0, n)
+    .map(([id, level, icon, type, es, fr, ask, a, w, tip]) => ({ id, level, icon, type, es, fr, ask, a, opts: shuffle([a, ...w]).map(o => [o]), show: es, tip, vk: rnd(3) }));
+}
+
+function renderEar() {
+  stopGame(); stopStory(); stopPron();
+  screen = 'ear'; sess = null;
+  app.innerHTML = `<div class="diag pop">
+    <div class="diag-head"><button class="icon-btn" data-act="home" aria-label="Retour">←</button><h1>👂 Entraîne ton oreille</h1></div>
+    ${hasTTS ? '' : '<div class="advice"><b>Audio indisponible</b><p>Ce navigateur ne sait pas lire l\'espagnol à voix haute. Essaie avec Safari ou Chrome.</p></div>'}
+    <section class="hero st-intro">
+      <b>« Ils parlent trop vite ! »</b>
+      <p>Tu écoutes d'abord, tu lis ensuite. Chaque exercice a sa propre vitesse : elle <b>monte</b> quand tu réussis 80 % d'une série, et redescend si c'est trop dur.</p>
+    </section>
+    <div class="d-list">${EAR_MODS.map(m => { const s = eState(m.id); return `<button class="d-row st-row" data-act="e-start" data-id="${m.id}" ${hasTTS ? '' : 'disabled'}>
+      <span class="t-icon">${m.icon}</span>
+      <span class="t-main"><span class="t-name">${m.name}</span><span class="muted small">${m.desc}</span>
+        <span class="st-tier">${EAR_SPEED[s.v]}${s.n ? ` · dernière série : ${s.last}/${m.n}` : ''}</span></span>
+      <span class="d-st">›</span></button>`; }).join('')}</div>
+    <details class="fold"><summary><span>💡 Pourquoi l'espagnol semble si rapide</span></summary>
+      <ul class="e-tips">
+        <li><b>Les voyelles se soudent.</b> <i>Va a hacer</i> s'entend presque « vaacér », <i>¿cómo estás?</i> « cómoestás ». ${hasTTS ? audioBtn('¿Qué va a hacer esta tarde?', 'sm') : ''}</li>
+        <li><b>La consonne finale saute sur le mot suivant.</b> <i>Los amigos</i> = « lo-sa-mi-gos ». ${hasTTS ? audioBtn('Los amigos están aquí.', 'sm') : ''}</li>
+        <li><b>Le d entre voyelles s'adoucit.</b> À l'oral, <i>cansado</i> devient souvent « cansao ».</li>
+        <li><b>Accroche-toi aux syllabes fortes.</b> Ce sont elles qui portent le sens : laisse filer le reste.</li>
+      </ul></details>
+  </div>`;
+  window.scrollTo(0, 0);
+}
+function startEar(id) {
+  if (!hasTTS || !EAR_MODS.some(m => m.id === id)) return;
+  stopGame(); stopStory(); stopPron();
+  const st = eState(id);
+  eGame = { mod: id, v: st.v, items: eItems(id), i: 0, ok: 0, xp: 0, missed: [], plays: 0, done: false };
+  screen = 'earGame';
+  renderEarQ(); eSay();
+}
+function eSay(slow) {
+  const g = eGame; if (!g) return;
+  const it = g.items[g.i];
+  if (!g.done) g.plays++;
+  speak(it.es, slow ? 0.6 : EAR_RATES[g.v], it.vk ? speakerVoice(it.vk) : {});
+}
+// Aligne les deux phrases (plus longue sous-suite commune) : mots entendus, mots manqués.
+function dictDiff(said, model) {
+  const key = w => fold(clean(w)), M = model.split(/\s+/).filter(w => key(w)), A = said.split(/\s+/).map(key).filter(Boolean);
+  const L = Array.from({ length: M.length + 1 }, () => Array(A.length + 1).fill(0));
+  for (let i = M.length - 1; i >= 0; i--) for (let j = A.length - 1; j >= 0; j--) L[i][j] = key(M[i]) === A[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+  const hit = []; let i = 0, j = 0;
+  while (i < M.length) { if (j < A.length && key(M[i]) === A[j] && L[i][j] === L[i + 1][j + 1] + 1) { hit.push(true); i++; j++; } else if (j < A.length && L[i][j + 1] > L[i + 1][j]) j++; else { hit.push(false); i++; } }
+  return { words: M.map((w, k) => [w, hit[k]]), miss: hit.filter(x => !x).length, extra: A.length - hit.filter(Boolean).length };
+}
+function eAnswer(x) {
+  const g = eGame; if (!g || g.done) return;
+  const it = g.items[g.i];
+  let q;
+  if (g.mod === 'nums') q = numOk(it, x) ? 2 : 0;
+  else if (g.mod === 'dict') { it.diff = dictDiff(x, it.es); const e = Math.max(it.diff.miss, it.diff.extra); q = e === 0 ? 2 : e === 1 && it.diff.words.length >= 4 ? 1 : 0; }
+  else q = x === it.a ? 2 : 0;
+  g.done = true; it.said = x; it.q = q;
+  g.ok += q / 2;
+  const xp = q === 2 ? (g.plays <= 1 ? 6 : 4) : q; g.xp += xp; if (xp) addXP(xp);
+  if (q < 2) { g.missed.push(it); buzz([30, 40, 30]); }
+  if (g.mod === 'avisos') { const s = eSave('avisos'); s.seen = { ...(s.seen || {}), [it.id]: ((s.seen || {})[it.id] || 0) + (q ? 2 : 1) }; }
+  bumpStreak(); save();
+  renderEarQ();
+}
+function eSave(id) { if (!S.ear) S.ear = {}; return S.ear[id] || (S.ear[id] = { v: 1, n: 0 }); }
+function renderEarQ() {
+  const g = eGame, it = g.items[g.i], m = EAR_MODS.find(x => x.id === g.mod), typed = g.mod === 'nums' || g.mod === 'dict';
+  const ask = g.mod === 'pares' ? 'Quel mot entends-tu ?' : g.mod === 'dict' ? 'Écris ce que tu entends.' : it.ask;
+  const fb = !g.done ? '' : `<div class="dg-note q${it.q}"><b>${['🔴 Pas cette fois', '🟡 Presque : un mot t\'a échappé', '🟢 ¡Bien oído!'][it.q]}</b>
+    ${g.mod === 'dict' ? `<p class="e-dict">${it.diff.words.map(([w, ok]) => ok ? esc(w) : `<mark>${esc(w)}</mark>`).join(' ')}</p>${it.q < 2 ? `<p class="muted small">Tu as écrit : ${esc(it.said) || '—'}</p>` : ''}`
+    : g.mod === 'nums' ? `<p class="e-num">${esc(it.show)}</p><p>${esc(it.es)}</p>${it.q ? '' : `<p class="muted small">Tu as écrit : ${esc(it.said) || '—'}</p>`}`
+    : g.mod === 'avisos' ? `<p><b>${esc(it.es)}</b></p>` : ''}
+    ${it.fr ? `<p><i>${esc(it.fr)}</i></p>` : ''}${it.tip ? `<p>${it.tip}</p>` : ''}
+    ${g.mod === 'pares' ? `<p class="e-cmp">Compare : ${it.opts.map(o => `<b>${esc(o[0])}</b> ${audioBtn(o[0], 'sm')}`).join(' ')}</p>` : ''}</div>`;
+  app.innerHTML = `<div class="study ear">
+    <div class="study-top"><button class="icon-btn" data-act="ear" aria-label="Quitter">✕</button>
+      <div class="progress"><div style="width:${Math.round(100 * (g.i + (g.done ? 1 : 0)) / g.items.length)}%"></div></div><span class="pill">${g.i + 1}/${g.items.length}</span></div>
+    <div class="card">
+      <div class="tag"><span class="tag-mode">${m.icon} ${m.name}</span><span>${it.type ? `${it.icon} ${esc(it.type)}` : EAR_SPEED[g.v]}</span></div>
+      <div class="e-play"><button class="mic" data-act="e-say" aria-label="Écouter">🔊</button><button class="btn ghost" data-act="e-slow">🐢 Lentement</button></div>
+      <div class="prompt-fr st-q">${esc(ask)}</div>
+      ${typed ? (g.done ? '' : `<input id="answer" class="answer" type="text" ${g.mod === 'nums' ? `inputmode="${it.key === 'n' ? 'decimal' : it.key === 't' ? 'tel' : 'text'}" placeholder="${it.ph}"` : 'lang="es" placeholder="Écris en espagnol…"'} autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" aria-label="Ta réponse">${g.mod === 'dict' ? accentsHTML() : ''}`)
+      : `<div class="options">${it.opts.map(([o, fr], i) => `<button class="option ${!g.done ? '' : o === it.a ? 'right' : o === it.said ? 'wrong' : 'dim'}" data-act="e-pick" data-i="${i}" ${g.done ? 'disabled' : ''}><kbd>${i + 1}</kbd><span>${esc(o)}${fr ? ` <small class="muted">${esc(fr)}</small>` : ''}</span></button>`).join('')}</div>`}
+      ${fb}
+    </div>
+    <div class="actions">${g.done ? `<button class="btn primary big" data-act="e-next">Continuer <kbd>Entrée</kbd></button>`
+      : typed ? `<div class="row"><button class="btn ghost" data-act="e-dunno">Je ne sais pas</button><button class="btn primary" data-act="e-check">Vérifier</button></div>` : ''}</div>
+  </div>`;
+  if (g.done) { const b = document.querySelector('[data-act="e-next"]').getBoundingClientRect(); if (b.bottom > innerHeight) window.scrollTo(0, scrollY + b.bottom - innerHeight + 16); }
+  else { window.scrollTo(0, 0); if (typed && matchMedia('(hover: hover)').matches) $('#answer').focus({ preventScroll: true }); }
+}
+function eNext() {
+  const g = eGame; if (!g || !g.done) return;
+  if (++g.i < g.items.length) { g.done = false; g.plays = 0; renderEarQ(); return eSay(); }
+  const n = g.items.length, pct = g.ok / n, m = EAR_MODS.find(x => x.id === g.mod), s = eSave(g.mod);
+  s.v = pct >= 0.8 ? Math.min(3, g.v + 1) : pct < 0.5 ? Math.max(0, g.v - 1) : g.v;
+  s.n++; s.last = Math.floor(g.ok); s.at = Date.now(); save();
+  const badges = checkBadges(), up = s.v > g.v, down = s.v < g.v;
+  speechSynthesis.cancel(); eGame = null; screen = 'gameEnd';
+  if (up || pct === 1) setTimeout(confetti, 150);
+  app.innerHTML = `<div class="summary pop">
+    <div class="sum-emoji">${pct >= 0.8 ? '🎧' : pct >= 0.5 ? '👂' : '💪'}</div>
+    <h1>${m.name} : ${s.last}/${n}</h1>
+    <p class="hero-sub"><b>+${g.xp} XP</b></p>
+    <div class="advice"><b>${up ? `Vitesse supérieure : ${EAR_SPEED[s.v]}` : down ? `On ralentit un peu : ${EAR_SPEED[s.v]}` : `Vitesse : ${EAR_SPEED[s.v]}`}</b><p>${up ? 'Ton oreille suit : la prochaine série sera plus rapide.' : down ? 'Mieux vaut comprendre lentement que deviner vite.' : pct >= 0.8 ? 'Tu es déjà à la vitesse maximale. ¡Enhorabuena!' : 'Atteins 80 % pour passer à la vitesse suivante.'}</p></div>
+    ${g.missed.length ? `<div class="advice"><b>À réécouter</b><ul class="dg-clave">${g.missed.map(x => `<li>${audioBtn(x.es, 'sm')}<span><b>${esc(x.es)}</b>${x.fr || g.mod === 'nums' ? `<small>${esc(x.fr || x.show)}</small>` : ''}</span></li>`).join('')}</ul></div>` : ''}
+    ${badgeChips(badges)}
+    <div class="actions">
+      <button class="btn primary big" data-act="e-start" data-id="${g.mod}">Encore une série</button>
+      <button class="btn ghost" data-act="ear">👂 Tous les exercices</button>
+      <button class="btn ghost" data-act="home">Retour à l'accueil <kbd>Entrée</kbd></button>
+    </div></div>`;
+  window.scrollTo(0, 0);
+}
+
 /* ---------- Dialogues : Débrouille-toi en Espagne ---------- */
 const DIALS = window.DIALOGOS || [];
 let dial = null;
-function stopDial() { if (dial && hasTTS) speechSynthesis.cancel(); dial = null; }
+function stopDial() { if ((dial || eGame) && hasTTS) speechSynthesis.cancel(); dial = null; eGame = null; }
 const dFill = s => String(s).replace(/\{n\}/g, S.name || 'Léa');
 const dSaved = id => (S.dial || {})[id] || {};
 const dStars = n => '★'.repeat(n || 0) + '☆'.repeat(3 - (n || 0));
@@ -2365,6 +2551,14 @@ const ACTIONS = {
   'v-dunno': () => vAnswer(''),
   'v-next': vNext,
   stories: renderStories,
+  ear: renderEar,
+  'e-start': el => startEar(el.dataset.id),
+  'e-say': () => eSay(),
+  'e-slow': () => eSay(true),
+  'e-pick': el => eGame && eAnswer(eGame.items[eGame.i].opts[+el.dataset.i][0]),
+  'e-check': () => { const x = $('#answer').value; if (x.trim()) eAnswer(x); },
+  'e-dunno': () => eAnswer(''),
+  'e-next': eNext,
   dials: renderDials,
   'd-open': el => openDial(el.dataset.id),
   'd-start': el => startDial(el.dataset.id, el.dataset.m),
@@ -2422,6 +2616,14 @@ document.addEventListener('keydown', e => {
     const k = /^[1-4]$/.test(e.key) ? +e.key : 0;
     if (k && !story.answered) pickStoryQuiz(k - 1);
     else if ((e.key === 'Enter' || e.key === ' ') && story.answered) { e.preventDefault(); nextStoryQuiz(); }
+    return;
+  }
+  if (eGame && screen === 'earGame') {
+    if (e.key === 'Escape') return renderEar();
+    const it = eGame.items[eGame.i], inBtn = e.target.closest && e.target.closest('button');
+    if (eGame.done) { if ((e.key === 'Enter' || e.key === ' ') && !inBtn) { e.preventDefault(); eNext(); } }
+    else if (e.key === 'Enter' && e.target.id === 'answer') { e.preventDefault(); ACTIONS['e-check'](); }
+    else if (it.opts && /^[1-3]$/.test(e.key) && it.opts[+e.key - 1]) eAnswer(it.opts[+e.key - 1][0]);
     return;
   }
   if (dial && screen === 'dial') {
