@@ -103,8 +103,8 @@ const defaults = () => ({
   cards: {}, xp: 0, level: 'A1',
   streak: { count: 0, last: null },
   days: {},
-  badges: {}, best: { speed: 0 }, placement: null, name: '', onboarded: false, diag: {}, stories: {}, pron: {}, verbs: {}, dial: {}, ear: {},
-  settings: { newPerDay: 10, autoAudio: true, rate: 0.9, goal: 50, theme: 'auto' }
+  badges: {}, best: { speed: 0 }, placement: null, name: '', onboarded: false, diag: {}, stories: {}, pron: {}, verbs: {}, dial: {}, ear: {}, act: {}, plan: null, plans: 0,
+  settings: { newPerDay: 10, autoAudio: true, rate: 0.9, goal: 50, theme: 'auto', planLen: 10 }
 });
 function load() {
   try {
@@ -184,6 +184,8 @@ const BADGES = [
   { id: 'reader5', icon: '📚', name: 'Rat de bibliothèque', desc: 'Lire 5 histoires' },
   { id: 'talk', icon: '💬', name: 'Débrouille', desc: 'Terminer 3 dialogues' },
   { id: 'talk5', icon: '🎭', name: 'Sans filet', desc: 'Réussir 3 dialogues sans filet (2 étoiles et plus)' },
+  { id: 'plan1', icon: '🗓️', name: 'Bien parti', desc: 'Terminer un premier plan du jour' },
+  { id: 'plan7', icon: '🧱', name: 'Pierre par pierre', desc: 'Terminer 7 plans du jour' },
   { id: 'ear', icon: '👂', name: 'Fine oreille', desc: 'Atteindre la vitesse « Naturel » dans 2 exercices d\'écoute' },
   { id: 'verbs', icon: '⚙️', name: 'Mécanicien', desc: '30 verbes-temps solides dans l\'atelier' },
   { id: 'voice', icon: '🎤', name: 'Bonne voix', desc: 'Réussir 80 % d\'un module de prononciation' }
@@ -202,6 +204,7 @@ function checkBadges(ctx = {}) {
     speed20: S.best.speed >= 20, test: !!S.placement,
     reader: Object.keys(S.stories || {}).length >= 1, reader5: Object.keys(S.stories || {}).length >= 5,
     talk: Object.values(S.dial || {}).filter(d => d.s || d.w).length >= 3, talk5: Object.values(S.dial || {}).filter(d => d.w >= 2).length >= 3,
+    plan1: (S.plans || 0) >= 1, plan7: (S.plans || 0) >= 7,
     ear: Object.values(S.ear || {}).filter(e => e.v >= 2).length >= 2,
     voice: Object.values(S.pron || {}).some(p => p.pct >= 80)
   };
@@ -416,10 +419,7 @@ function renderHome() {
   const pl = playerLevel(), goal = S.settings.goal, goalPct = Math.min(100, Math.round(100 * today().xp / goal));
   const isNewUser = !Object.keys(S.cards).length && !S.placement;
   const lvl = TOPICS[S.level] ? S.level : 'A1';
-  const st = levelStats(lvl), t = today();
-  const newLeft = Math.min(st.fresh, newLeftToday());
-  const todo = st.due + newLeft;
-  const mins = Math.max(1, Math.round((st.due * 10 + newLeft * 30) / 60));
+  const t = today();
   const allCards = Object.values(S.cards);
   const mastered = allCards.filter(c => c.s >= 21).length;
   const acc = t.reviews ? Math.round(100 * t.correct / t.reviews) + '%' : '—';
@@ -448,16 +448,7 @@ function renderHome() {
 
   ${installBanner()}
 
-  <section class="hero">
-    <div class="hero-head"><span class="badge">${lvl}</span><h1>${todo ? `¡Hola${S.name ? ', ' + esc(S.name) : ''}! Ta séance du jour` : `¡Todo listo${S.name ? ', ' + esc(S.name) : ''}! ✨`}</h1></div>
-    ${todo ? `
-      <p class="hero-sub"><b>${st.due}</b> à réviser · <b>${newLeft}</b> nouveaux mots · ≈ ${mins} min</p>
-      <button class="btn primary big" data-act="start">Commencer la séance →</button>
-      ${isNewUser ? `<button class="link-btn" data-act="placement">Pas débutant ? Fais d'abord le test de niveau (3 min) →</button>` : ''}`
-    : `
-      <p class="hero-sub">Tout est révisé pour aujourd'hui. Ta mémoire consolide pendant que tu dors 😴</p>
-      ${st.fresh ? `<button class="btn ghost big" data-act="more">Apprendre 5 mots de plus</button>` : ''}`}
-  </section>
+  ${planHTML(isNewUser)}
 
   <section class="stats">
     <div class="stat"><b>${allCards.length}</b><span>mots vus</span></div>
@@ -581,11 +572,12 @@ function pickNew(lvl, topicId, n) {
   return out;
 }
 
-function startSession(lvl, topicId, extraNew = 0) {
+function startSession(lvl, topicId, extraNew = 0, cap = null) {
+  getPlan();
   const now = Date.now();
   const ids = scopeIds(lvl, topicId);
-  const due = shuffle(ids.filter(id => S.cards[id] && S.cards[id].due <= now)).slice(0, 80);
-  let nNew = newLeftToday() + extraNew;
+  const due = shuffle(ids.filter(id => S.cards[id] && S.cards[id].due <= now)).slice(0, cap ? cap.due : 80);
+  let nNew = cap ? cap.fresh : newLeftToday() + extraNew;
   if (topicId && nNew === 0 && !due.length) nNew = 5;
   const fresh = pickNew(lvl, topicId, nNew);
 
@@ -1181,6 +1173,7 @@ function vNext() {
       <button class="btn ghost" data-act="home">Retour à l'accueil <kbd>Entrée</kbd></button>
     </div>
   </div>`;
+  planDone('verbs');
 }
 
 function renderDiag() {
@@ -1275,7 +1268,7 @@ function drillNext() {
   if (!g || g.type !== 'drill' || !g.answered) return;
   g.i++; g.answered = false; g.picked = -1;
   if (g.i < g.items.length) return renderDrill();
-  if (g.express) { game = null; renderDiag(); toast('🩺 Diagnostic prêt !'); return; }
+  if (g.express) { game = null; renderDiag(); planDone('diag'); toast('🩺 Diagnostic prêt !'); return; }
   const cat = catById(g.items[0].cat), after = diagOf(cat.id), n = g.items.length;
   const badges = checkBadges();
   game = null; screen = 'gameEnd';
@@ -1292,6 +1285,7 @@ function drillNext() {
       <button class="btn ghost" data-act="home">Retour à l'accueil <kbd>Entrée</kbd></button>
     </div>
   </div>`;
+  planDone('drill');
 }
 
 /* ---------- Mini-histoires : L'aventure de Léa ---------- */
@@ -1526,6 +1520,124 @@ function endStory() {
       <button class="btn ghost" data-act="home">Retour à l'accueil <kbd>Entrée</kbd></button>
     </div>
   </div>`;
+  planDone('story');
+}
+
+/* ---------- Plan du jour ---------- */
+// Une étape : { t: type, id, done }. Le plan est fixé une fois par jour ; toute activité terminée, même hors plan, coche l'étape correspondante.
+const PLAN_LEN = [5, 10, 15], PLAN_CARDS = { 5: 3, 10: 5, 15: 7 };
+const planLen = () => PLAN_LEN.includes(S.settings.planLen) ? S.settings.planLen : 10;
+const lastAct = t => (S.act || {})[t] || 0;
+const wordsSeen = () => Object.keys(S.cards).length;
+// Combien de cartes tiennent dans le temps prévu : les nouvelles coûtent 30 s, les révisions 10 s.
+function planLoad() {
+  const lvl = TOPICS[S.level] ? S.level : 'A1', st = levelStats(lvl), min = PLAN_CARDS[planLen()];
+  // Beaucoup de retard : on rattrape d'abord, sans ajouter de mots nouveaux.
+  const fresh = st.due * 10 >= min * 60 ? 0 : Math.min(st.fresh, newLeftToday(), min), due = Math.min(st.due, Math.floor((min * 60 - fresh * 30) / 10));
+  return { lvl, fresh, due, min: Math.max(1, Math.round((fresh * 30 + due * 10) / 60)) };
+}
+// Activités possibles aujourd'hui, par famille : « focus » corrige une faiblesse, « situ » met la langue en situation.
+function planOptions() {
+  const beginner = wordsSeen() < 40 && reachedLevel() < 1, focus = [], situ = [];
+  const trap = diagTop().find(x => x.c.items), snd = hasTTS && PRON.find(m => !((S.pron || {})[m.id] && S.pron[m.id].pct >= 80));
+  const st = nextStory(), d = nextDial() || DIALS.filter(x => LEVELS.findIndex(l => l.id === x.level) <= Math.max(0, reachedLevel())).sort((a, b) => (dSaved(a.id).at || 0) - (dSaved(b.id).at || 0))[0];
+  const ear = hasTTS && EAR_MODS.filter(m => !beginner || m.id === 'pares').sort((a, b) => (eState(a.id).at || 0) - (eState(b.id).at || 0))[0];
+  if (beginner) focus.push(snd ? { t: 'pron', id: snd.id } : { t: 'verbs' });
+  else { if (!diagTested()) focus.push({ t: 'diag' }); if (trap) focus.push({ t: 'drill', id: trap.c.id }); focus.push({ t: 'verbs' }); }
+  if (!beginner && d) situ.push({ t: 'dial', id: d.id });
+  if (ear) situ.push({ t: 'ear', id: ear.id });
+  if (st) situ.push({ t: 'story', id: st.id });
+  if (!beginner && snd) situ.push({ t: 'pron', id: snd.id });
+  if (!focus.length && !situ.length) focus.push({ t: 'verbs' });
+  const old = (a, b) => lastAct(a.t) - lastAct(b.t);
+  return { focus: focus.sort(old), situ: situ.sort(old) };
+}
+function buildPlan(kept = []) {
+  const len = planLen(), load = planLoad(), { focus, situ } = planOptions(), steps = kept.slice();
+  const want = len === 5 ? 2 : len === 10 ? 3 : 4, has = t => steps.some(s => s.t === t);
+  if (!has('cards') && load.fresh + load.due) steps.push({ t: 'cards' });
+  const both = [...focus.slice(0, 1), ...situ.slice(0, 1)];
+  // En 5 minutes, une seule activité en plus des cartes : la moins récente des deux familles.
+  const order = len === 5 ? both.sort((a, b) => lastAct(a.t) - lastAct(b.t)) : both;
+  for (const s of [...order, ...situ.slice(1), ...focus.slice(1)]) if (steps.length < want && !has(s.t)) steps.push(s);
+  return { day: dayKey(), len, steps };
+}
+function getPlan() {
+  const p = S.plan;
+  if (p && p.day === dayKey() && p.len === planLen()) return p;
+  // Durée changée en cours de journée : on garde ce qui est déjà fait.
+  S.plan = buildPlan(p && p.day === dayKey() ? p.steps.filter(s => s.done) : []);
+  if (p && p.day === dayKey() && p.paid) S.plan.paid = true;
+  save();
+  return S.plan;
+}
+const agoTxt = t => { const a = lastAct(t); if (!a) return 'à découvrir'; const n = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(a).setHours(0, 0, 0, 0)) / 864e5); return n <= 0 ? 'déjà travaillé aujourd\'hui' : n === 1 ? 'travaillé hier' : `pas travaillé depuis ${n} jours`; };
+// Libellé, durée estimée et raison du choix.
+function stepInfo(s) {
+  if (s.t === 'cards') { const l = planLoad(); return { icon: '🃏', name: 'Cartes', min: l.min, why: s.done ? 'séance terminée' : [l.due && `${l.due} à réviser`, l.fresh && `${l.fresh} ${l.fresh > 1 ? 'nouveaux mots' : 'nouveau mot'}`].filter(Boolean).join(' · ') || 'tout est à jour' }; }
+  if (s.t === 'diag') return { icon: '🩺', name: 'Diagnostic express', min: 2, why: 'pour repérer tes pièges de francophone' };
+  if (s.t === 'drill') { const c = catById(s.id); return { icon: c.icon, name: c.name, min: 2, why: 'ton piège du moment' }; }
+  if (s.t === 'verbs') return { icon: '⚙️', name: 'Verbes', min: 2, why: vDue() ? `${vDue()} à revoir` : agoTxt('verbs') };
+  if (s.t === 'dial') { const d = DIALS.find(x => x.id === s.id); return { icon: d.icon, name: d.title, min: 4, why: `dialogue · ${agoTxt('dial')}` }; }
+  if (s.t === 'story') { const d = STORIES.find(x => x.id === s.id); return { icon: d.icon, name: d.title, min: 4, why: 'histoire prête pour toi' }; }
+  if (s.t === 'ear') { const m = EAR_MODS.find(x => x.id === s.id); return { icon: m.icon, name: m.name, min: 2, why: `écoute · ${agoTxt('ear')}` }; }
+  const m = PRON.find(x => x.id === s.id); return { icon: m.icon, name: m.name, min: 3, why: `prononciation · ${agoTxt('pron')}` };
+}
+function startStep(i) {
+  const s = getPlan().steps[i]; if (!s) return;
+  if (s.t === 'cards') { const l = planLoad(); if (!(l.due + l.fresh)) { planDone('cards'); return renderHome(); } return startSession(l.lvl, null, 0, l); }
+  if (s.t === 'diag') return startExpress();
+  if (s.t === 'drill') { vFrom = false; return startDrill(s.id); }
+  if (s.t === 'verbs') return startVerbs();
+  if (s.t === 'dial') return openDial(s.id);
+  if (s.t === 'story') return openStory(s.id);
+  if (s.t === 'ear') return startEar(s.id);
+  return openPron(s.id);
+}
+const planNext = p => p.steps.findIndex(s => !s.done);
+// Appelée à la fin de chaque activité, une fois le bilan affiché.
+function planDone(t) {
+  const p = getPlan(), s = p.steps.find(x => x.t === t && !x.done);
+  S.act = { ...(S.act || {}), [t]: Date.now() };
+  if (!s) { save(); return; }
+  s.done = true;
+  const k = planNext(p);
+  let bonus = 0;
+  if (k < 0 && !p.paid) { p.paid = true; S.plans = (S.plans || 0) + 1; bonus = 15; addXP(bonus); bumpStreak(); }
+  save();
+  if (k < 0) checkBadges();
+  const box = document.createElement('div');
+  box.className = 'pl-next';
+  if (k < 0) { box.innerHTML = `<b>✅ Plan du jour terminé !</b><span>${bonus ? `+${bonus} XP bonus · ` : ''}À demain pour la suite.</span>`; if (bonus) setTimeout(confetti, 150); }
+  else { const n = stepInfo(p.steps[k]); box.innerHTML = `<span>Plan du jour · ${p.steps.filter(x => x.done).length} / ${p.steps.length}</span><button class="btn primary big" data-act="p-step" data-i="${k}">Suite : ${n.icon} ${esc(n.name)} →</button>`; }
+  const acts = app.querySelector('.summary .actions'), head = app.querySelector('.diag-head');
+  if (acts) { if (k >= 0) acts.querySelectorAll('.btn.primary').forEach(b => b.classList.replace('primary', 'ghost')); (app.querySelector('.summary .hero-sub') || app.querySelector('.summary h1')).after(box); }
+  else if (head) head.after(box);
+}
+// Remplace une étape par une autre activité, la moins récente parmi celles qui ne sont pas déjà au plan.
+function swapStep(i) {
+  const p = getPlan(), s = p.steps[i]; if (!s || s.done || s.t === 'cards') return;
+  const { focus, situ } = planOptions(), used = new Set(p.steps.map(x => x.t));
+  p.skip = [...new Set([...(p.skip || []), s.t])];
+  const free = [...situ, ...focus].filter(x => !used.has(x.t)).sort((a, b) => p.skip.indexOf(a.t) - p.skip.indexOf(b.t) || lastAct(a.t) - lastAct(b.t));
+  if (!free.length) return toast('Pas d\'autre activité à proposer aujourd\'hui');
+  p.skip = p.skip.filter(t => t !== free[0].t);
+  p.steps[i] = free[0]; save(); renderHome();
+}
+function planHTML(isNewUser) {
+  const p = getPlan(), k = planNext(p), infos = p.steps.map(stepInfo), left = infos.reduce((a, x, i) => a + (p.steps[i].done ? 0 : x.min), 0);
+  const hi = S.name ? ', ' + esc(S.name) : '', lvl = TOPICS[S.level] ? S.level : 'A1', st = levelStats(lvl), rest = st.due + Math.min(st.fresh, newLeftToday());
+  return `<section class="hero plan">
+    <div class="hero-head"><span class="badge">${lvl}</span><h1>${k < 0 ? `¡Plan cumplido${hi}! ✨` : `¡Hola${hi}! Ton plan du jour`}</h1></div>
+    <div class="pl-len" role="group" aria-label="Durée du plan">${PLAN_LEN.map(n => `<button class="${n === p.len ? 'on' : ''}" data-act="p-len" data-n="${n}" aria-pressed="${n === p.len}">${n} min</button>`).join('')}</div>
+    <ol class="pl-steps">${p.steps.map((s, i) => `<li class="${s.done ? 'done' : i === k ? 'now' : ''}">
+      <button class="pl-go" data-act="p-step" data-i="${i}" ${s.done ? 'disabled' : ''}><span class="pl-n">${s.done ? '✓' : infos[i].icon}</span><span class="pl-t"><b>${esc(infos[i].name)}</b><small>${esc(infos[i].why)}${s.done ? '' : ` · ≈ ${infos[i].min} min`}</small></span></button>
+      ${s.done || s.t === 'cards' ? '' : `<button class="pl-swap" data-act="p-swap" data-i="${i}" aria-label="Remplacer ${esc(infos[i].name)} par une autre activité" title="Autre activité">🔄</button>`}</li>`).join('')}</ol>
+    ${k >= 0 ? `<button class="btn primary big" data-act="p-step" data-i="${k}">${k || p.steps.some(s => s.done) ? 'Continuer' : 'Commencer'} · ≈ ${left} min →</button>`
+      : `<p class="hero-sub">Ta mémoire consolide pendant que tu dors 😴 À demain !</p>`}
+    ${isNewUser ? `<button class="link-btn" data-act="placement">Pas débutant ? Fais d'abord le test de niveau (3 min) →</button>` : ''}
+    ${p.steps.some(s => s.t === 'cards' && !s.done) ? '' : rest ? `<button class="btn ghost big" data-act="start">Encore des cartes (${rest})</button>` : st.fresh ? `<button class="btn ghost big" data-act="more">Apprendre 5 mots de plus</button>` : ''}
+  </section>`;
 }
 
 /* ---------- Écoute : Entraîne ton oreille ---------- */
@@ -1709,6 +1821,7 @@ function eNext() {
       <button class="btn ghost" data-act="home">Retour à l'accueil <kbd>Entrée</kbd></button>
     </div></div>`;
   window.scrollTo(0, 0);
+  planDone('ear');
 }
 
 /* ---------- Dialogues : Débrouille-toi en Espagne ---------- */
@@ -1919,6 +2032,7 @@ function endDial() {
     </div>
   </div>`;
   window.scrollTo(0, 0);
+  planDone('dial');
 }
 
 /* ---------- Prononciation ---------- */
@@ -2114,6 +2228,7 @@ function pronNext() {
       <button class="btn ghost" data-act="home">Retour à l'accueil <kbd>Entrée</kbd></button>
     </div>
   </div>`;
+  planDone('pron');
 }
 
 /* ---------- Installation sur l'écran d'accueil ---------- */
@@ -2201,6 +2316,8 @@ function renderSummary() {
       ${more ? `<button class="btn ghost" data-act="more-same">Encore 5 nouveaux mots</button>` : ''}
     </div>
   </div>`;
+  // Une séance par thème ou abandonnée dès le début ne valide pas l'étape « Cartes ».
+  if (!sess.topicId && (!sess.queue.length || sess.graded >= 10)) planDone('cards');
 }
 
 /* ---------- Réglages ---------- */
@@ -2551,6 +2668,9 @@ const ACTIONS = {
   'v-dunno': () => vAnswer(''),
   'v-next': vNext,
   stories: renderStories,
+  'p-step': el => startStep(+el.dataset.i),
+  'p-swap': el => swapStep(+el.dataset.i),
+  'p-len': el => { S.settings.planLen = +el.dataset.n; save(); renderHome(); },
   ear: renderEar,
   'e-start': el => startEar(el.dataset.id),
   'e-say': () => eSay(),
