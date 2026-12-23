@@ -103,7 +103,7 @@ const defaults = () => ({
   cards: {}, xp: 0, level: 'A1',
   streak: { count: 0, last: null },
   days: {},
-  badges: {}, best: { speed: 0 }, placement: null, name: '', onboarded: false, diag: {}, stories: {}, pron: {},
+  badges: {}, best: { speed: 0 }, placement: null, name: '', onboarded: false, diag: {}, stories: {}, pron: {}, verbs: {},
   settings: { newPerDay: 10, autoAudio: true, rate: 0.9, goal: 50, theme: 'auto' }
 });
 function load() {
@@ -182,6 +182,7 @@ const BADGES = [
   { id: 'test', icon: '🧭', name: 'Boussole', desc: 'Passer le test de niveau' },
   { id: 'reader', icon: '📖', name: 'Lecteur', desc: 'Lire une première histoire' },
   { id: 'reader5', icon: '📚', name: 'Rat de bibliothèque', desc: 'Lire 5 histoires' },
+  { id: 'verbs', icon: '⚙️', name: 'Mécanicien', desc: '30 verbes-temps solides dans l\'atelier' },
   { id: 'voice', icon: '🎤', name: 'Bonne voix', desc: 'Réussir 80 % d\'un module de prononciation' }
 ];
 const topicDone = topicId => Object.values(TOPICS).flat().filter(t => t.id === topicId).every(t => t.ids.every(id => S.cards[id]));
@@ -194,7 +195,7 @@ function checkBadges(ctx = {}) {
     streak3: st >= 3, streak7: st >= 7, streak30: st >= 30,
     words50: words >= 50, words150: words >= 150, words300: words >= 300, master50: mastered >= 50,
     goal: today().xp >= S.settings.goal,
-    conj: topicDone('conjugacion'), bridges: topicDone('patrones'), traps: topicDone('falsos'),
+    verbs: Object.values(S.verbs || {}).filter(c => c.b >= 3).length >= 30, conj: topicDone('conjugacion'), bridges: topicDone('patrones'), traps: topicDone('falsos'),
     speed20: S.best.speed >= 20, test: !!S.placement,
     reader: Object.keys(S.stories || {}).length >= 1, reader5: Object.keys(S.stories || {}).length >= 5,
     voice: Object.values(S.pron || {}).some(p => p.pct >= 80)
@@ -463,6 +464,7 @@ function renderHome() {
   <section>
     <h2>Modes de jeu</h2>
     <div class="games">
+      <button class="game g-verb" data-act="verbs"><span class="g-icon">⚙️</span><b>Atelier des verbes</b><span>${vDue() ? `${vDue()} à revoir · ` : ''}${VERBS.length} verbes, ${TENSES.length} temps et le duel « he comido / comí »</span></button>
       <button class="game" data-act="speed"><span class="g-icon">⚡</span><b>Contrarreloj</b><span>60 secondes, un max de mots. Record : ${S.best.speed}</span></button>
       <button class="game" data-act="placement"><span class="g-icon">🧭</span><b>Test de niveau</b><span>${S.placement ? `Dernier résultat : ${S.placement.level || 'Débutant'}` : '3 minutes pour situer ton niveau'}</span></button>
       <button class="game" data-act="sort"><span class="g-icon">🧹</span><b>Tri rapide</b><span>Déjà des bases ? Marque les mots que tu connais.</span></button>
@@ -893,7 +895,7 @@ function quit() { if (sess && sess.graded) renderSummary(); else renderHome(); }
 /* ---------- Diagnostic de francophone ---------- */
 const PIEGES = window.PIEGES || [];
 const DIAG_CATS = [
-  ...PIEGES,
+  ...PIEGES, ...(window.DUELOS || []),
   { id: 'genres', icon: '🔀', name: 'Genres piégeux (el / la)', rule: "Beaucoup de noms changent de genre entre le français et l'espagnol : <i>la leche, el color, la sal, el árbol, la nariz</i>. On les entraîne dans le thème « Genres piégeux »." },
   { id: 'faux', icon: '⚠️', name: 'Faux amis', rule: "Des mots qui ressemblent au français mais veulent dire autre chose : <i>embarazada</i> = enceinte, <i>constipado</i> = enrhumé. On les entraîne dans le thème « Faux amis »." }
 ];
@@ -916,6 +918,263 @@ const DIAG_LABEL = { new: '⚪ Pas encore testé', trap: '🔴 Piège actif', wa
 const diagTop = () => DIAG_CATS.map(c => ({ c, d: diagOf(c.id) })).filter(x => x.d.status === 'trap' || x.d.status === 'watch').sort((a, b) => a.d.m - b.d.m);
 const diagTested = () => DIAG_CATS.some(c => diagOf(c.id).status !== 'new');
 const collapse = s => fold(clean(s)).replace(/(.)\1/g, '$1');
+
+/* ---------- Atelier des verbes ---------- */
+const VERBS = (window.VERBOS || []).map(([inf, fr, o]) => ({ inf, fr, ...(o || {}) }));
+const VERB = Object.fromEntries(VERBS.map(v => [v.inf, v]));
+const TENSES = window.TIEMPOS || [];
+const TENSE = Object.fromEntries(TENSES.map(t => [t.id, t]));
+const DUELS = window.DUELOS || [];
+const VP = ['yo', 'tú', 'ella', 'nosotros', 'vosotros', 'ellos'], VP_IMP = [null, 'tú', 'usted', 'nosotros', 'vosotros', 'ustedes'];
+const VP_FR = ['je', 'tu', 'elle', 'nous', 'vous (amis)', 'ils'], VP_IMP_FR = [null, 'tu', 'vous (politesse)', 'nous', 'vous (amis)', 'vous (politesse, plusieurs)'];
+const isImp = t => t === 'imper' || t === 'impneg';
+const vPerson = (t, p) => (isImp(t) ? VP_IMP : VP)[p];
+const vPersonFr = (t, p) => (isImp(t) ? VP_IMP_FR : VP_FR)[p];
+const vForm = (inf, t, p) => { const f = CONJ.forms(VERB[inf], t); return f && f[p]; };
+const VBOX_DAYS = [0, 1, 3, 7, 16, 35];
+const vKey = (inf, t) => inf + '|' + t;
+const vCell = (inf, t) => (S.verbs || {})[vKey(inf, t)];
+const vSolid = t => VERBS.filter(v => { const c = vCell(v.inf, t); return c && c.b >= 3; }).length;
+const vSeen = t => VERBS.filter(v => vCell(v.inf, t)).length;
+const vDue = () => Object.entries(S.verbs || {}).filter(([k, c]) => c.due <= Date.now() && VERB[k.split('|')[0]]).length;
+const vActive = () => { const L = LEVELS.map(l => l.id), i = L.indexOf(S.level); return TENSES.filter(t => L.indexOf(t.level) <= i).map(t => t.id); };
+let vGame = null, vFrom = false;
+
+function renderVerbs() {
+  stopGame(); stopStory(); stopPron();
+  screen = 'verbs'; sess = null; vFrom = false;
+  const due = vDue(), active = vActive();
+  app.innerHTML = `<div class="diag verbs pop">
+    <div class="diag-head"><button class="icon-btn" data-act="home" aria-label="Retour">←</button><h1>⚙️ Atelier des verbes</h1></div>
+    <section class="hero">
+      <p>Les <b>${VERBS.length} verbes</b> les plus utiles à ${TENSES.length} temps. D'abord tu reconnais la forme, ensuite tu l'écris. Les erreurs reviennent plus vite que le reste.</p>
+      <button class="btn primary big" data-act="v-start">${due ? `Réviser et avancer (${due} à revoir)` : 'Lancer une série de 10'}</button>
+      <p class="muted small">Temps de ton niveau (${esc(S.level)}) : ${active.map(t => TENSE[t].name.toLowerCase()).join(', ')}.</p>
+    </section>
+    <h2>Duels de francophone</h2>
+    <div class="d-list">${DUELS.map(c => { const d = diagOf(c.id); return `<button class="d-row ${d.status}" data-act="v-duel" data-id="${c.id}">
+      <span class="t-icon">${c.icon}</span>
+      <span class="t-main"><span class="t-name">${esc(c.name)}</span><span class="t-bar"><i style="width:${d.status === 'new' ? 0 : Math.round(100 * d.m)}%"></i></span></span>
+      <span class="d-st">${DIAG_LABEL[d.status].split(' ')[0]}</span></button>`; }).join('')}
+      ${catById('subj') ? `<button class="d-row ${diagOf('subj').status}" data-act="v-duel" data-id="subj"><span class="t-icon">${catById('subj').icon}</span><span class="t-main"><span class="t-name">${esc(catById('subj').name)}</span><span class="t-bar"><i style="width:${diagOf('subj').status === 'new' ? 0 : Math.round(100 * diagOf('subj').m)}%"></i></span></span><span class="d-st">${DIAG_LABEL[diagOf('subj').status].split(' ')[0]}</span></button>` : ''}
+    </div>
+    <h2>Un temps à la fois</h2>
+    <div class="d-list">${TENSES.map(t => { const n = vSolid(t.id), s = vSeen(t.id); return `<button class="d-row ok" data-act="v-tense" data-id="${t.id}">
+      <span class="t-icon">${t.icon}</span>
+      <span class="t-main"><span class="t-name">${esc(t.name)} <small class="muted">· ${esc(t.es)}</small></span><span class="t-bar"><i style="width:${Math.round(100 * n / VERBS.length)}%"></i></span></span>
+      <span class="v-count">${s ? `${s} vus` : t.level}</span></button>`; }).join('')}</div>
+    <h2>Les ${VERBS.length} verbes</h2>
+    <input id="v-search" class="answer v-search" type="search" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Chercher : tener, avoir…" aria-label="Chercher un verbe">
+    <div class="v-list">${VERBS.map(v => `<button class="v-chip" data-act="v-open" data-id="${v.inf}" data-s="${esc(fold(v.inf + ' ' + v.fr).toLowerCase())}"><b>${v.inf}</b><small>${esc(v.fr)}</small></button>`).join('')}</div>
+    <p class="muted small" id="v-none" hidden>Aucun verbe trouvé.</p>
+  </div>`;
+  scrollTo(0, 0);
+}
+document.addEventListener('input', e => {
+  if (e.target.id !== 'v-search') return;
+  const q = fold(e.target.value.trim().toLowerCase());
+  let n = 0;
+  document.querySelectorAll('.v-chip').forEach(b => { b.hidden = !!q && !b.dataset.s.includes(q); if (!b.hidden) n++; });
+  $('#v-none').hidden = n > 0;
+});
+
+function renderVerbSheet(inf) {
+  const v = VERB[inf]; if (!v) return;
+  screen = 'verbs'; stopGame();
+  const active = vActive();
+  app.innerHTML = `<div class="diag verbs pop">
+    <div class="diag-head"><button class="icon-btn" data-act="verbs" aria-label="Retour">←</button><h1>${inf} ${audioBtn(inf)}</h1></div>
+    <p class="v-fr">${esc(v.fr)} · participe : <b>${esc(CONJ.participle(v))}</b></p>
+    <button class="btn primary big" data-act="v-verb" data-id="${inf}">M'entraîner sur ${inf}</button>
+    <p class="muted small">Les formes <mark>surlignées</mark> sont irrégulières ou changent d'orthographe.</p>
+    ${TENSES.map(t => {
+      const f = CONJ.forms(v, t.id); if (!f) return '';
+      const reg = CONJ.regular(v, t.id);
+      return `<details class="fold" ${t.id === 'pres' || t.id === active[active.length - 1] ? 'open' : ''}><summary>${t.icon} ${esc(t.name)}</summary>
+        <table class="conj">${f.map((x, p) => x == null ? '' : `<tr><th>${vPerson(t.id, p)}</th><td>${reg[p] === x ? esc(x) : `<mark>${esc(x)}</mark>`}</td></tr>`).join('')}</table>
+        ${hasTTS ? `<button class="btn ghost" data-act="say" data-t="${esc(f.filter(Boolean).join(', '))}">🔊 Écouter</button>` : ''}
+      </details>`; }).join('')}
+  </div>`;
+  scrollTo(0, 0);
+}
+
+/* --- Choix des questions --- */
+// vosotros sort deux fois plus souvent : c'est la personne que les autres applis oublient.
+function vPick(inf, t) {
+  const f = CONJ.forms(VERB[inf], t), ok = VERB[inf].p || [0, 1, 2, 3, 4, 4, 5];
+  const ps = ok.filter(p => f && f[p] != null);
+  return ps.length ? { inf, t, p: ps[Math.floor(Math.random() * ps.length)] } : null;
+}
+function startVerbs(opt = {}) {
+  const N = 10, now = Date.now(), tenses = opt.t ? [opt.t] : opt.inf ? TENSES.map(t => t.id) : vActive();
+  const cells = [];
+  VERBS.forEach((v, vi) => { if (!opt.inf || opt.inf === v.inf) for (const t of tenses) { if (CONJ.forms(v, t)) cells.push({ inf: v.inf, t, vi, c: vCell(v.inf, t) }); } });
+  const due = cells.filter(x => x.c && x.c.due <= now).sort((a, b) => a.c.due - b.c.due);
+  const fresh = cells.filter(x => !x.c).map(x => ({ ...x, r: x.vi + Math.random() * (tenses.length > 1 ? 12 : 4) })).sort((a, b) => a.r - b.r).filter(((n) => x => opt.inf || (n[x.inf] = (n[x.inf] || 0) + 1) <= 2)({}));
+  const later = shuffle(cells.filter(x => x.c && x.c.due > now));
+  const d = due.slice(0, Math.max(6, N - fresh.length)), f = fresh.slice(0, N - d.length);
+  const picked = [...d, ...f, ...due.slice(d.length), ...later].slice(0, N);
+  const items = shuffle(picked).map(x => vPick(x.inf, x.t)).filter(Boolean);
+  if (!items.length) return;
+  stopGame();
+  vGame = { opt, queue: items, i: 0, ok: 0, n: items.length, xp: 0, missed: [] };
+  game = { type: 'verb' };
+  screen = 'verbgame';
+  vLoad();
+}
+function vLoad() {
+  const g = vGame, it = g.queue[g.i], c = vCell(it.inf, it.t);
+  it.a = vForm(it.inf, it.t, it.p);
+  it.done = false; it.input = '';
+  it.mode = c && c.b >= 1 ? 'type' : 'choice';
+  if (it.mode === 'choice') it.opts = vOptions(it);
+  renderVerbQ();
+}
+function vOptions({ inf, t, p, a }) {
+  const v = VERB[inf], out = new Set(), add = x => { if (x && x !== a) out.add(x); };
+  const reg = CONJ.regular(v, t), same = shuffle(CONJ.forms(v, t).filter(x => x && x !== a));
+  if (t === 'impneg') { const im = vForm(inf, 'imper', p); add(im && 'no ' + im); }
+  if (inf.length > 3) add(reg && reg[p]);
+  add(p === 4 ? vForm(inf, t, 5) : p === 5 || p === 2 ? vForm(inf, t, 4) : same[0]);
+  for (const x of [...shuffle(TENSES.filter(o => o.id !== t && !isImp(o.id) && !isImp(t) && (o.id === 'perf' || o.id === 'plus') === (t === 'perf' || t === 'plus')).map(o => vForm(inf, o.id, p))), ...same]) { if (out.size >= 3) break; add(x); }
+  return shuffle([a, ...[...out].slice(0, 3)]);
+}
+
+/* --- Pourquoi cette forme ? --- */
+function vWhy({ inf, t, p, a }) {
+  const v = VERB[inf], T = CONJ.forms, strong = [0, 1, 2, 5].includes(p);
+  const CH = { ie: 'e → ie', ue: inf === 'jugar' ? 'u → ue' : 'o → ue', i: 'e → i', 'í': 'i → í', 'ú': 'u → ú', y: 'un y apparaît' };
+  const reg = CONJ.regular(v, t), isReg = reg && reg[p] === a, ar = CONJ.isAr(v);
+  const etre = ['ir', 'venir', 'llegar', 'salir', 'entrar', 'volver', 'subir', 'nacer', 'morir', 'caer', 'quedar'].includes(inf);
+  if (t === 'perf' || t === 'plus') return `${v.pp && inf !== 'ir' ? `Participe irrégulier : ${v.pp}. ` : ''}${etre ? 'En français « être », en espagnol toujours haber, et le participe ne s\'accorde pas.' : `${t === 'perf' ? 'he, has, ha…' : 'había, habías…'} + participe, qui ne s'accorde jamais.`}`;
+  if (t === 'fut' || t === 'cond') return v.fut ? `Radical irrégulier : ${v.fut}-. Les terminaisons, elles, sont régulières.` : `Infinitif entier + ${t === 'fut' ? '-é, -ás, -á, -emos, -éis, -án' : '-ía, -ías, -ía, -íamos, -íais, -ían'}.`;
+  if (t === 'impf') return v.impf ? 'Seuls trois verbes sont irréguliers à l\'imparfait : ser, ir et ver.' : ar ? 'Verbes en -ar : -aba, -abas, -aba, -ábamos, -abais, -aban.' : 'Verbes en -er / -ir : -ía, -ías, -ía, -íamos, -íais, -ían.';
+  if (t === 'indef') {
+    if (v.indef) return 'Irrégulier : à connaître par cœur.' + (inf === 'ir' || inf === 'ser' ? ' Ser et ir ont exactement les mêmes formes ici.' : '');
+    if (v.ind) return `Radical fort ${v.ind}-, avec des terminaisons sans accent : -e, -iste, -o, -imos, -isteis, ${/j$/.test(v.ind) ? '-eron (pas -ieron après j)' : '-ieron'}.${a === 'hizo' ? ' Le c devient z devant o.' : ''}`;
+    if (!isReg && ar) return 'L\'orthographe change devant é pour garder le même son : c → qu, g → gu, z → c.';
+    if (!isReg && /y/.test(a)) return 'Entre deux voyelles, le i devient y : -yó, -yeron.';
+    if (!isReg && (p === 2 || p === 5)) return `Le radical change à la 3e personne : ${v.ch === 'ue' ? 'o → u' : 'e → i'}.`;
+    return ar ? 'Verbes en -ar : -é, -aste, -ó, -amos, -asteis, -aron.' : 'Verbes en -er / -ir : -í, -iste, -ió, -imos, -isteis, -ieron.';
+  }
+  if (t === 'simp') return `On part de « ellos ${T(v, 'indef')[5]} » : on enlève -ron et on ajoute -ra, -ras, -ra, -ramos, -rais, -ran.`;
+  if (t === 'imper') {
+    if (p === 4) return 'Vosotros : on remplace le -r de l\'infinitif par -d. Aucune exception !';
+    if (p === 1) return v.tu && inf !== 'ser' ? `Impératif court irrégulier : ¡${v.tu}!` : inf === 'ser' ? 'Irrégulier : ¡sé! (avec un accent).' : 'Tú : la même forme que « él / ella » au présent.';
+    if (inf === 'ir' && p === 3) return '¡Vamos! remplace « vayamos » dans l\'usage courant.';
+    return 'Usted, nosotros et ustedes : on utilise le subjonctif.';
+  }
+  if (t === 'impneg') return 'À la forme négative, toutes les personnes passent au subjonctif : habla → no hables.';
+  if (t === 'subj') {
+    if (v.subj) return 'Irrégulier : à connaître par cœur.';
+    if (v.yo) return `On part de « yo ${v.yo} » : ${v.yo.slice(0, -1)}- + ${ar ? '-e, -es, -e…' : '-a, -as, -a…'}`;
+    if (v.ch && strong) return `${CH[v.ch]}, comme au présent. Et les terminaisons s'inversent : ${ar ? '-ar prend des e' : '-er / -ir prennent des a'}.`;
+    if (v.ch && !isReg && !ar) return 'Même nosotros et vosotros changent au subjonctif pour ce verbe.';
+    return ar ? 'Les terminaisons s\'inversent : les verbes en -ar prennent des e.' : 'Les terminaisons s\'inversent : les verbes en -er / -ir prennent des a.';
+  }
+  // Présent
+  if (v.pres) return 'Irrégulier : à connaître par cœur.';
+  if (v.yo && p === 0) return `« yo » irrégulier : ${v.yo}.`;
+  if (v.ch && strong) return `${CH[v.ch]} partout sauf nosotros et vosotros.`;
+  if (v.ch) return `Pas de changement (${CH[v.ch]}) avec nosotros et vosotros.`;
+  return ar ? 'Verbes en -ar : -o, -as, -a, -amos, -áis, -an.' : inf.endsWith('ir') ? 'Verbes en -ir : -o, -es, -e, -imos, -ís, -en.' : 'Verbes en -er : -o, -es, -e, -emos, -éis, -en.';
+}
+// Explique l'erreur elle-même : autre personne, autre temps, « être » à la place de haber, verbe traité comme régulier.
+function vDiagnose(x, { inf, t, p, a }) {
+  const v = VERB[inf], s = clean(x);
+  if (!s) return '';
+  if ((t === 'perf' || t === 'plus') && /^(soy|eres|es|somos|sois|son|era|eras|éramos|erais|eran|estoy|está|están)\s/.test(s)) return 'Pas de « être » ici : l\'espagnol utilise toujours haber.';
+  if (t === 'impneg' && !/^no /.test(s)) return 'Il manque « no » devant le verbe.';
+  const f = CONJ.forms(v, t), q = f.findIndex((y, i) => i !== p && y === s);
+  if (q >= 0) return `« ${s} », c'est la forme de « ${vPerson(t, q)} »${(p === 4 && q === 5) || (p === 5 && q === 4) ? '. Vosotros = on tutoie, ustedes / ellos = l\'autre forme' : ''}.`;
+  if (t === 'impneg' && s === 'no ' + vForm(inf, 'imper', p)) return 'C\'est l\'impératif positif : avec « no », il faut le subjonctif.';
+  for (const o of TENSES) { const g = o.id !== t && CONJ.forms(v, o.id); const k = g ? g.indexOf(s) : -1; if (k >= 0) return `« ${s} », c'est ${/^[aeiou]/i.test(o.name) ? 'l\'' : 'le '}${o.name.toLowerCase()} (${vPerson(o.id, k)}).`; }
+  const r = CONJ.regular(v, t); if (r && r[p] !== a && fold(r[p]) === fold(s)) return `Tu l'as conjugué comme un verbe régulier, mais ${inf} ne l'est pas ici.`;
+  return '';
+}
+function vKind(x, it) {
+  let s = clean(x);
+  const subj = [vPerson(it.t, it.p), 'él', 'ella', 'usted', 'ellos', 'ellas', 'ustedes', 'nosotras', 'vosotras'].find(w => s.startsWith(w + ' '));
+  if (subj && (subj === vPerson(it.t, it.p) || ((it.p === 2 || it.p === 5) && !isImp(it.t)))) s = s.slice(subj.length + 1);
+  if (s === it.a) return ['exact', s];
+  // hablase = hablara
+  if (it.t === 'simp' && s === it.a.replace(/r(a|as|amos|ais|an)$/, (m, e) => 's' + e.replace('a', 'e'))) return ['exact', s];
+  // Un accent qui change le sens (hablo / habló) est une vraie erreur.
+  if (fold(s) === fold(it.a)) return [it.mode === 'choice' || TENSES.some(o => (CONJ.forms(VERB[it.inf], o.id) || []).includes(s)) ? 'wrong' : 'accent', s];
+  return ['wrong', s];
+}
+
+function vSentence(it) {
+  const T = TENSE[it.t], who = vPerson(it.t, it.p), blank = `<span class="blank ${it.done ? 'filled' : ''}">${it.done ? esc(it.a) : '&nbsp;'}</span>`;
+  if (isImp(it.t)) return `¡${blank}! <small class="v-who">(${who})</small>`;
+  const sep = /que$/.test(T.cadre) ? '' : ',';
+  return it.t === 'plus' ? `Para entonces, <b>${who}</b> ya ${blank}…` : `${T.cadre}${sep} <b>${who}</b> ${blank}…`;
+}
+const vSpoken = it => isImp(it.t) ? `¡${it.a}!` : `${vPerson(it.t, it.p)} ${it.a}`;
+function renderVerbQ() {
+  const g = vGame, it = g.queue[g.i], v = VERB[it.inf], T = TENSE[it.t], ans = it.done;
+  const good = ans && it.kind !== 'wrong';
+  app.innerHTML = `<div class="study">
+    ${gameTop(`${g.i + 1}/${g.queue.length}`, Math.round(100 * (g.i + (ans ? 1 : 0)) / g.queue.length))}
+    <div class="card pop">
+      <div class="tag"><span class="tag-mode">${T.icon} ${esc(T.name)}</span><span>${it.retry ? '🔁 Encore une fois' : esc(T.es)}</span></div>
+      <div class="v-verb"><b>${it.inf}</b> <span>${esc(v.fr)}</span></div>
+      <div class="cloze">${vSentence(it)}</div>
+      <p class="hint">${it.mode === 'choice' ? 'Choisis' : 'Écris'} la bonne forme · ${vPerson(it.t, it.p)} = ${vPersonFr(it.t, it.p)}</p>
+      ${it.mode === 'choice'
+        ? `<div class="options">${it.opts.map((o, i) => `<button class="option ${!ans ? '' : o === it.a ? 'right' : o === it.input ? 'wrong' : 'dim'}" data-act="v-pick" data-i="${i}" ${ans ? 'disabled' : ''}><kbd>${i + 1}</kbd><span>${esc(o)}</span></button>`).join('')}</div>`
+        : `${answerInput({ phase: ans ? 'answered' : 'question', kind: it.kind, input: it.input })}${ans ? '' : accentsHTML()}`}
+      ${ans ? `<div class="reveal">${it.diag ? `<div class="tip warn"><b>🔎</b>${esc(it.diag)}</div>` : ''}<div class="tip"><b>💡</b>${esc(vWhy(it))}</div>
+        ${hasTTS ? `<button class="btn ghost" data-act="say" data-t="${esc(vSpoken(it))}">🔊 Écouter</button>` : ''}</div>` : ''}
+    </div>
+    <div class="actions">${ans
+      ? `<div class="feedback ${good ? 'ok' : 'ko'}">${FEEDBACK[it.kind](it.a)}</div><button class="btn primary big" data-act="v-next">Continuer <kbd>Entrée</kbd></button>`
+      : it.mode === 'choice' ? `<button class="btn ghost" data-act="v-dunno">Je ne sais pas</button>`
+      : `<div class="row"><button class="btn ghost" data-act="v-dunno">Je ne sais pas</button><button class="btn primary" data-act="v-check">Vérifier <kbd>Entrée</kbd></button></div>`}</div>
+  </div>`;
+  if (!ans && it.mode === 'type') $('#answer').focus();
+}
+function vAnswer(x) {
+  const g = vGame, it = g && g.queue[g.i];
+  if (!it || it.done) return;
+  const [kind, s] = vKind(x, it);
+  it.done = true; it.input = x; it.kind = kind;
+  it.diag = kind === 'wrong' ? vDiagnose(s, it) : '';
+  if (!it.retry) {
+    const k = vKey(it.inf, it.t), c = S.verbs[k] || { b: 0, due: 0 };
+    if (kind === 'exact') c.b = Math.min(VBOX_DAYS.length - 1, c.b + 1); else if (kind === 'wrong') c.b = 0;
+    c.due = Date.now() + (kind === 'wrong' ? 0 : Math.max(1, VBOX_DAYS[c.b]) * 864e5);
+    S.verbs[k] = c;
+    if (kind !== 'wrong') { g.ok++; const xp = it.mode === 'choice' ? 3 : 5; g.xp += xp; addXP(xp); }
+    else { g.missed.push(it); g.queue.push({ inf: it.inf, t: it.t, p: it.p, retry: true }); }
+    if (it.t === 'subj' && kind !== 'accent') diagNote('subj', kind === 'exact');
+  }
+  if (kind === 'wrong') buzz([30, 40, 30]);
+  bumpStreak(); save();
+  if (S.settings.autoAudio) speak(vSpoken(it));
+  renderVerbQ();
+}
+function vNext() {
+  const g = vGame;
+  if (!g || !g.queue[g.i].done) return;
+  if (++g.i < g.queue.length) return vLoad();
+  const badges = checkBadges(), o = g.opt;
+  vGame = null; game = null; screen = 'gameEnd';
+  if (g.ok >= g.n - 1) setTimeout(confetti, 150);
+  const act = o.t ? `data-act="v-tense" data-id="${o.t}"` : o.inf ? `data-act="v-verb" data-id="${o.inf}"` : 'data-act="v-start"';
+  app.innerHTML = `<div class="summary pop">
+    <div class="sum-emoji">${g.ok === g.n ? '🏆' : g.ok >= g.n * 0.7 ? '⚙️' : '💪'}</div>
+    <h1>${o.t ? esc(TENSE[o.t].name) : o.inf ? esc(o.inf) : 'Verbes'} : ${g.ok}/${g.n}</h1>
+    <p class="hero-sub"><b>+${g.xp} XP</b></p>
+    ${g.missed.length ? `<div class="advice"><b>À retenir</b><ul class="v-miss">${g.missed.map(m => `<li><b>${esc(vSpoken(m))}</b> <span class="muted">(${esc(m.inf)}, ${esc(TENSE[m.t].name.toLowerCase())})</span></li>`).join('')}</ul></div>` : '<div class="advice">Sans faute ! Ces verbes reviendront dans quelques jours, à l\'écrit.</div>'}
+    ${badgeChips(badges)}
+    <div class="actions">
+      <button class="btn primary big" ${act}>Encore une série</button>
+      <button class="btn ghost" data-act="verbs">⚙️ Atelier des verbes</button>
+      <button class="btn ghost" data-act="home">Retour à l'accueil <kbd>Entrée</kbd></button>
+    </div>
+  </div>`;
+}
 
 function renderDiag() {
   stopGame();
@@ -1881,6 +2140,16 @@ const ACTIONS = {
   'pl-pick': el => pickPlacement(+el.dataset.i),
   sort: startSort,
   diag: renderDiag,
+  verbs: renderVerbs,
+  'v-start': () => startVerbs(),
+  'v-tense': el => startVerbs({ t: el.dataset.id }),
+  'v-verb': el => startVerbs({ inf: el.dataset.id }),
+  'v-open': el => renderVerbSheet(el.dataset.id),
+  'v-duel': el => { startDrill(el.dataset.id); vFrom = true; },
+  'v-pick': el => vAnswer(vGame.queue[vGame.i].opts[+el.dataset.i]),
+  'v-check': () => { const x = $('#answer').value; if (x.trim()) vAnswer(x); },
+  'v-dunno': () => vAnswer(''),
+  'v-next': vNext,
   stories: renderStories,
   install: () => { if (modalRoot.innerHTML) modalRoot.innerHTML = ''; doInstall(); },
   'install-later': () => { S.settings.installLater = Date.now(); save(); renderHome(); },
@@ -1902,7 +2171,7 @@ const ACTIONS = {
   'sq-pick': el => pickStoryQuiz(+el.dataset.i),
   'sq-next': nextStoryQuiz,
   'diag-express': startExpress,
-  drill: el => startDrill(el.dataset.id),
+  drill: el => { vFrom = false; startDrill(el.dataset.id); },
   'drill-pick': el => pickDrill(+el.dataset.i),
   'drill-next': drillNext,
   'go-level': el => { S.level = el.dataset.id; save(); startSession(S.level); },
@@ -1911,7 +2180,7 @@ const ACTIONS = {
   'sort-confirm': () => sortAnswer('confirm'),
   'sort-no': () => sortAnswer('no'),
   'sort-end': () => endSort(),
-  'game-quit': () => { if (game && game.type === 'sort' && game.known) endSort(); else if (game && game.type === 'drill') renderDiag(); else renderHome(); }
+  'game-quit': () => { if (game && game.type === 'sort' && game.known) endSort(); else if (game && (game.type === 'verb' || (game.type === 'drill' && vFrom))) { vGame = null; renderVerbs(); } else if (game && game.type === 'drill') renderDiag(); else renderHome(); }
 };
 document.addEventListener('submit', e => {
   if (e.target.dataset.form === 'name') { e.preventDefault(); submitName(); }
@@ -1934,6 +2203,12 @@ document.addEventListener('keydown', e => {
     const n = /^[1-4]$/.test(e.key) ? +e.key : 0;
     if (game.type === 'speed' && n) pickSpeed(n - 1);
     if (game.type === 'placement' && n) pickPlacement(n - 1);
+    if (game.type === 'verb' && vGame) {
+      const it = vGame.queue[vGame.i];
+      if (it.done) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); vNext(); } }
+      else if (it.mode === 'choice') { if (n && it.opts[n - 1]) vAnswer(it.opts[n - 1]); }
+      else if (e.key === 'Enter' && e.target.id === 'answer') { e.preventDefault(); ACTIONS['v-check'](); }
+    }
     if (game.type === 'drill') { if (n && !game.answered) pickDrill(n - 1); else if ((e.key === 'Enter' || e.key === ' ') && game.answered) { e.preventDefault(); drillNext(); } }
     if (game.type === 'sort') {
       if (e.key === '1' || e.key === 'ArrowRight') sortAnswer(game.phase === 'q' ? 'yes' : 'confirm');

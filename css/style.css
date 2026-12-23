@@ -577,3 +577,22 @@ button { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
   .i-btns .btn { flex: 1; }
   .i-btns .link-btn { padding: 0 12px; }
 }
+
+/* ---------- Atelier des verbes ---------- */
+.game.g-verb { grid-column: 1 / -1; border-color: var(--good); background: linear-gradient(135deg, var(--surface) 0%, var(--good-bg) 160%); }
+.v-count { font-size: 12px; color: var(--muted); flex: none; }
+.v-search { margin: 0 0 10px; text-align: left; }
+.v-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; }
+.v-chip { display: flex; flex-direction: column; gap: 2px; text-align: left; padding: 10px 12px; min-height: 48px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); color: var(--ink); font: inherit; cursor: pointer; }
+.v-chip[hidden] { display: none; }
+.v-chip:hover { border-color: var(--primary); }
+.v-chip small { color: var(--muted); font-size: 12px; }
+.v-fr { color: var(--muted); margin: 0 0 12px; }
+.v-verb b { font: 800 28px/1.2 var(--display); }
+.v-verb span { color: var(--muted); }
+.v-who { color: var(--muted); font-size: 16px; }
+.v-miss { margin: 8px 0 0; padding-left: 18px; text-align: left; }
+.verbs .fold { margin-top: 10px; }
+.verbs .fold .conj { margin-bottom: 12px; }
+.verbs .fold .btn { margin-bottom: 14px; }
+.verbs .hero .small { margin: 16px 0 0; }
