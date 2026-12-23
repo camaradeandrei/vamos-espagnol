@@ -48,6 +48,7 @@ data/pieges.js          «ловушки» франкоговорящих для
 data/historias.js       мини-истории «L'aventure de Léa» (A1–C1)
 data/pronunciacion.js   модули произношения (r, jota, θ, b=v, ударение…)
 data/verbos.js          100 глаголов, 11 времён и «дуэли» (he comido / comí…)
+data/dialogos.js        12 диалогов с развилками «Débrouille-toi en Espagne» (A1–C1)
 js/conj.js              движок спряжения: формы считаются из инфинитива и исключений
 manifest.webmanifest    описание приложения для установки
 sw.js                   офлайн-кэш (service worker)

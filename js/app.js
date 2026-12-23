@@ -103,7 +103,7 @@ const defaults = () => ({
   cards: {}, xp: 0, level: 'A1',
   streak: { count: 0, last: null },
   days: {},
-  badges: {}, best: { speed: 0 }, placement: null, name: '', onboarded: false, diag: {}, stories: {}, pron: {}, verbs: {},
+  badges: {}, best: { speed: 0 }, placement: null, name: '', onboarded: false, diag: {}, stories: {}, pron: {}, verbs: {}, dial: {},
   settings: { newPerDay: 10, autoAudio: true, rate: 0.9, goal: 50, theme: 'auto' }
 });
 function load() {
@@ -182,6 +182,8 @@ const BADGES = [
   { id: 'test', icon: '🧭', name: 'Boussole', desc: 'Passer le test de niveau' },
   { id: 'reader', icon: '📖', name: 'Lecteur', desc: 'Lire une première histoire' },
   { id: 'reader5', icon: '📚', name: 'Rat de bibliothèque', desc: 'Lire 5 histoires' },
+  { id: 'talk', icon: '💬', name: 'Débrouille', desc: 'Terminer 3 dialogues' },
+  { id: 'talk5', icon: '🎭', name: 'Sans filet', desc: 'Réussir 3 dialogues sans filet (2 étoiles et plus)' },
   { id: 'verbs', icon: '⚙️', name: 'Mécanicien', desc: '30 verbes-temps solides dans l\'atelier' },
   { id: 'voice', icon: '🎤', name: 'Bonne voix', desc: 'Réussir 80 % d\'un module de prononciation' }
 ];
@@ -198,6 +200,7 @@ function checkBadges(ctx = {}) {
     verbs: Object.values(S.verbs || {}).filter(c => c.b >= 3).length >= 30, conj: topicDone('conjugacion'), bridges: topicDone('patrones'), traps: topicDone('falsos'),
     speed20: S.best.speed >= 20, test: !!S.placement,
     reader: Object.keys(S.stories || {}).length >= 1, reader5: Object.keys(S.stories || {}).length >= 5,
+    talk: Object.values(S.dial || {}).filter(d => d.s || d.w).length >= 3, talk5: Object.values(S.dial || {}).filter(d => d.w >= 2).length >= 3,
     voice: Object.values(S.pron || {}).some(p => p.pct >= 80)
   };
   const fresh = BADGES.filter(b => rules[b.id] && !S.badges[b.id]);
@@ -465,6 +468,7 @@ function renderHome() {
     <h2>Modes de jeu</h2>
     <div class="games">
       <button class="game g-verb" data-act="verbs"><span class="g-icon">⚙️</span><b>Atelier des verbes</b><span>${vDue() ? `${vDue()} à revoir · ` : ''}${VERBS.length} verbes, ${TENSES.length} temps et le duel « he comido / comí »</span></button>
+      <button class="game g-dial" data-act="dials"><span class="g-icon">💬</span><b>Débrouille-toi en Espagne</b><span>${(() => { const d = nextDial(); return d ? `À toi de parler : ${esc(d.title)}` : 'Bar, médecin, logement… à toi de parler'; })()}</span></button>
       <button class="game" data-act="speed"><span class="g-icon">⚡</span><b>Contrarreloj</b><span>60 secondes, un max de mots. Record : ${S.best.speed}</span></button>
       <button class="game" data-act="placement"><span class="g-icon">🧭</span><b>Test de niveau</b><span>${S.placement ? `Dernier résultat : ${S.placement.level || 'Débutant'}` : '3 minutes pour situer ton niveau'}</span></button>
       <button class="game" data-act="sort"><span class="g-icon">🧹</span><b>Tri rapide</b><span>Déjà des bases ? Marque les mots que tu connais.</span></button>
@@ -1366,7 +1370,7 @@ function glossFor(st, li, raw) {
 }
 
 let story = null;
-const stopStory = () => { if (story && story.playing && hasTTS) speechSynthesis.cancel(); story = null; };
+const stopStory = () => { if (story && story.playing && hasTTS) speechSynthesis.cancel(); story = null; stopDial(); };
 
 function renderStories() {
   stopGame(); stopStory();
@@ -1519,6 +1523,216 @@ function endStory() {
       <button class="btn ghost" data-act="home">Retour à l'accueil <kbd>Entrée</kbd></button>
     </div>
   </div>`;
+}
+
+/* ---------- Dialogues : Débrouille-toi en Espagne ---------- */
+const DIALS = window.DIALOGOS || [];
+let dial = null;
+function stopDial() { if (dial && hasTTS) speechSynthesis.cancel(); dial = null; }
+const dFill = s => String(s).replace(/\{n\}/g, S.name || 'Léa');
+const dSaved = id => (S.dial || {})[id] || {};
+const dStars = n => '★'.repeat(n || 0) + '☆'.repeat(3 - (n || 0));
+function nextDial() {
+  const max = Math.max(0, reachedLevel()), ok = d => LEVELS.findIndex(l => l.id === d.level) <= max;
+  return DIALS.find(d => ok(d) && !dSaved(d.id).s && !dSaved(d.id).w) || DIALS.find(d => ok(d) && !dSaved(d.id).w) || null;
+}
+function renderDials() {
+  stopGame(); stopStory(); stopPron();
+  screen = 'dials'; sess = null;
+  const done = DIALS.filter(d => dSaved(d.id).s || dSaved(d.id).w).length, nxt = nextDial();
+  app.innerHTML = `<div class="diag pop">
+    <div class="diag-head"><button class="icon-btn" data-act="home" aria-label="Retour">←</button><h1>💬 Débrouille-toi</h1></div>
+    <section class="hero st-intro">
+      <b>De vraies situations en Espagne</b>
+      <p>C'est toi qui parles ! Tes réponses changent la suite, et ton interlocuteur réagit quand tu fais une erreur de francophone.
+      D'abord <b>💡 avec choix</b>, puis <b>✍️ sans filet</b> : tu écris tes répliques.</p>
+      <span class="muted small">${done} / ${DIALS.length} dialogues terminés</span>
+    </section>
+    ${LEVELS.filter(l => DIALS.some(d => d.level === l.id)).map(l => `<h2>${l.id} · ${l.name}</h2>
+      <div class="d-list">${DIALS.filter(d => d.level === l.id).map(d => { const s = dSaved(d.id); return `<button class="d-row st-row" data-act="d-open" data-id="${d.id}">
+        <span class="t-icon">${d.icon}</span>
+        <span class="t-main"><span class="t-name">${esc(d.title)}</span><span class="muted small">${esc(d.fr)}</span>
+          <span class="st-tier">${s.s || s.w ? `💡 ${dStars(s.s)} · ✍️ ${dStars(s.w)}` : d === nxt ? '🟢 Prochaine mission' : '⚪ À découvrir'}</span></span>
+        <span class="d-st">›</span>
+      </button>`; }).join('')}</div>`).join('')}
+  </div>`;
+  window.scrollTo(0, 0);
+}
+function openDial(id) {
+  const d = DIALS.find(x => x.id === id); if (!d) return;
+  stopGame(); stopStory();
+  screen = 'dialIntro';
+  const s = dSaved(id);
+  app.innerHTML = `<div class="diag pop">
+    <div class="study-top"><button class="icon-btn" data-act="dials" aria-label="Retour">←</button><div class="st-place">📍 ${esc(d.place)}</div><span class="pill">${d.level}</span></div>
+    <header class="st-head"><div class="st-icon">${d.icon}</div><h1>${esc(d.title)}</h1><p class="muted">${esc(d.fr)}</p></header>
+    <div class="advice dg-mission"><b>🎯 Ta mission</b><p>${esc(d.mission)}</p></div>
+    <h2>À avoir en poche</h2>
+    ${dClave(d)}
+    <div class="actions">
+      <button class="btn ${s.s ? 'ghost' : 'primary'} big" data-act="d-start" data-id="${id}" data-m="pick">💡 Avec choix ${s.s ? dStars(s.s) : ''}</button>
+      <button class="btn ${s.s ? 'primary' : 'ghost'} big" data-act="d-start" data-id="${id}" data-m="type">✍️ Sans filet ${s.w ? dStars(s.w) : ''}</button>
+    </div>
+  </div>`;
+  window.scrollTo(0, 0);
+}
+const dClave = d => `<ul class="dg-clave">${d.clave.map(([es, fr]) => `<li>${audioBtn(es, 'sm')}<span><b>${esc(es)}</b><small>${esc(fr)}</small></span></li>`).join('')}</ul>`;
+
+function startDial(id, mode) {
+  const d = DIALS.find(x => x.id === id); if (!d) return;
+  stopGame(); stopStory();
+  dial = { d, mode, log: [], pts: 0, turns: 0, good: 0, fixes: [], xp: 0 };
+  screen = 'dial';
+  dEnter('a');
+}
+const dMax = d => { const depth = k => { const o = d.nodes[k][3]; return o ? 1 + Math.max(...o.filter(x => typeof x[3] === 'string').map(x => depth(x[3]))) : 0; }; return depth('a'); };
+function dEnter(k) {
+  const g = dial, node = g.d.nodes[k];
+  g.k = k; g.node = node; g.tried = new Set(); g.tries = 0; g.last = null; g.note = null;
+  g.log.push({ who: 'x', es: dFill(node[0]), fr: dFill(node[1]) });
+  g.opts = node[3] ? shuffle(node[3].map(([q, es, fr, to, note, pi]) => ({ q, es: dFill(es), fr: dFill(fr), to, note: dFill(note), pi }))) : null;
+  g.phase = g.opts ? (g.mode === 'type' ? 'type' : 'pick') : 'end';
+  renderDial();
+  if (S.settings.autoAudio) dSay(g.log.length - 1);
+}
+function dSay(i) {
+  const l = dial && dial.log[i]; if (!l) return;
+  speak(l.es, null, speakerVoice(l.who === 'x' ? 1 : 0));
+}
+// Première tentative : elle compte pour les étoiles et pour le diagnostic.
+function dScore(q, o) {
+  const g = dial;
+  if (g.tries++) return;
+  g.turns++; g.pts += q;
+  if (q === 2) g.good++;
+  else g.fixes.push({ said: o ? o.es : '', best: g.opts.find(x => x.q === 2).es, note: o ? o.note : '' });
+  const traps = new Set(g.opts.filter(x => x.pi && catById(x.pi)).map(x => x.pi));
+  if (q === 2) traps.forEach(t => diagNote(t, true)); else if (o && traps.has(o.pi)) diagNote(o.pi, false);
+  const xp = q === 2 ? (g.mode === 'type' ? 6 : 4) : q === 1 ? 2 : 0;
+  g.xp += xp; if (xp) addXP(xp);
+  bumpStreak(); save();
+}
+function dReply(o, text) {
+  const g = dial;
+  dScore(o.q, o);
+  g.log.push({ who: 'me', es: text || o.es, fr: o.fr, q: o.q });
+  if (o.q === 0) {
+    g.tried.add(o.es);
+    g.log.push({ who: 'x', es: dFill(o.to[0]), fr: dFill(o.to[1]), re: true });
+    g.note = { q: 0, html: o.note };
+    buzz([30, 40, 30]);
+    renderDial();
+    if (S.settings.autoAudio) dSay(g.log.length - 1);
+    return;
+  }
+  g.note = { q: o.q, html: o.note, best: o.q === 1 ? g.opts.find(x => x.q === 2 && x.to === o.to) || g.opts.find(x => x.q === 2) : null, spell: text && clean(text) !== clean(o.es) ? o.es : '' };
+  g.to = o.to; g.phase = 'note';
+  renderDial();
+  if (S.settings.autoAudio) speak(o.es, null, speakerVoice(0));
+}
+function dPick(i) {
+  const g = dial, o = g && g.phase === 'pick' && g.opts[i];
+  if (o && !g.tried.has(o.es)) dReply(o);
+}
+// « Sans filet » : on rapproche la phrase écrite des répliques connues ; si rien ne correspond, l'élève juge lui-même.
+// Compare deux phrases mot à mot (sans les accents) : marque dans la première ce qui manque dans la seconde.
+const dDiff = (x, y) => { if (!y) return esc(x); const ok = new Set(fold(clean(y)).split(' ')); return x.split(/\s+/).map(w => { const k = fold(clean(w)); return !k || ok.has(k) ? esc(w) : `<mark>${esc(w)}</mark>`; }).join(' '); };
+const dNorm = s => fold(clean(s));
+function dMatch(x) {
+  const t = dNorm(x);
+  return dial.opts.map(o => { const a = dNorm(o.es); return { o, r: 1 - lev(t, a) / Math.max(t.length, a.length, 1) }; }).sort((a, b) => b.r - a.r || b.o.q - a.o.q)[0];
+}
+function dType(x) {
+  const g = dial;
+  if (!g || g.phase !== 'type') return;
+  const m = dMatch(x), text = x.trim();
+  // Seule une phrase identique (aux accents près) est jugée d'office : « decido » / « decida », une lettre change tout.
+  if (m.r === 1) return dReply(m.o, text);
+  g.typed = text; g.close = m.o.q === 2 && m.r >= 0.8 ? m.o : null; g.near = m.r >= 0.5 && typeof m.o.to === 'string' ? m.o : null; g.phase = 'self';
+  renderDial();
+}
+function dSelf(ok) {
+  const g = dial;
+  if (!g || g.phase !== 'self') return;
+  const best = g.opts.find(x => x.q === 2 && g.near && x.to === g.near.to) || g.opts.find(x => x.q === 2);
+  dScore(ok ? 2 : 1, null);
+  g.log.push({ who: 'me', es: ok ? g.typed : best.es, fr: ok ? '' : best.fr, q: ok ? 2 : 1 });
+  g.to = best.to; g.note = null;
+  dNext(true);
+}
+function dDunno() {
+  const g = dial;
+  if (!g || g.phase !== 'type') return;
+  dScore(0, null);
+  g.phase = 'pick'; renderDial();
+}
+function dNext(force) {
+  const g = dial;
+  if (!g || (force !== true && g.phase !== 'note')) return;
+  dEnter(g.to);
+}
+function renderDial() {
+  const g = dial, d = g.d, ear = S.settings.dialEar, total = dMax(d), intent = g.node[2];
+  const bubble = (l, i) => `<div class="st-line ${l.who === 'me' ? 'me q' + l.q : ''} ${l.re ? 're' : ''}"><span class="st-who">${l.who === 'me' ? 'Toi' : esc(d.who)}</span>
+      <div class="st-bubble ${ear && l.who === 'x' && !l.open && hasTTS ? 'hid' : ''}" data-act="d-line" data-l="${i}"><p><span class="dg-t">${esc(l.es)}</span> ${hasTTS ? `<button class="audio sm" data-act="d-say" data-l="${i}" aria-label="Écouter">🔊</button>` : ''}</p>${l.fr ? `<p class="st-fr">${esc(l.fr)}</p>` : ''}</div></div>`;
+  const note = g.note ? `<div class="dg-note q${g.note.q}"><b>${['🔴 Malentendu ! Essaie autrement', '🟡 On te comprend, mais…', g.note.spell ? '🟢 Bien ! Vérifie juste les accents' : '🟢 ¡Perfecto!'][g.note.q]}</b>
+      ${g.note.spell ? `<p>Forme modèle : <b>${esc(g.note.spell)}</b></p>` : ''}
+      <p>${g.note.html}</p>${g.note.best ? `<p class="dg-best">👉 ${esc(g.note.best.es)} ${audioBtn(g.note.best.es, 'sm')}</p>` : ''}</div>` : '';
+  const goal = `<div class="dg-goal"><b>🎯 À toi</b> ${esc(intent || '')}</div>`;
+  let foot = '';
+  if (g.phase === 'pick') foot = goal + `<div class="options">${g.opts.map((o, i) => `<button class="option ${g.tried.has(o.es) ? 'wrong' : ''}" data-act="d-pick" data-i="${i}" ${g.tried.has(o.es) ? 'disabled' : ''}><kbd>${i + 1}</kbd><span>${esc(o.es)}</span></button>`).join('')}</div>`;
+  else if (g.phase === 'type') foot = goal + `<input id="answer" class="answer" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" lang="es" placeholder="Écris ta réplique en espagnol…" aria-label="Ta réplique en espagnol">
+      ${accentsHTML()}<div class="row"><button class="btn ghost" data-act="d-dunno">💡 Voir les choix</button><button class="btn primary" data-act="d-check">Répondre</button></div>`;
+  else if (g.phase === 'self') { const sols = g.opts.filter(o => o.q === 2); foot = goal + `<div class="dg-note q1"><b>${g.close ? '🟡 Presque ! Regarde la différence' : '🤔 À toi de comparer'}</b><p>Tu as écrit : <b>${dDiff(g.typed, g.close && g.close.es)}</b></p>
+      <p>${sols.length > 1 ? 'Réponses modèles' : 'Réponse modèle'} :</p>${sols.map(o => `<p class="dg-best">👉 ${o === g.close ? dDiff(o.es, g.typed) : esc(o.es)} ${audioBtn(o.es, 'sm')}</p>`).join('')}
+      <p class="muted small">Il y a souvent plusieurs façons de le dire. La tienne dit-elle la même chose, sans faute ?</p></div>
+      <div class="row"><button class="btn ghost" data-act="d-self" data-g="0">Pas tout à fait</button><button class="btn primary" data-act="d-self" data-g="1">Oui, ça marche</button></div>`; }
+  else if (g.phase === 'note') foot = `<button class="btn primary big" data-act="d-next">Continuer <kbd>Entrée</kbd></button>`;
+  else foot = `<button class="btn primary big" data-act="d-end">Terminer 🎉</button>`;
+  app.innerHTML = `<div class="story dial">
+    <div class="study-top">
+      <button class="icon-btn" data-act="dials" aria-label="Quitter">✕</button>
+      <div class="progress"><div style="width:${g.phase === 'end' ? 100 : Math.round(100 * Math.min(g.turns, total) / (total + 0.5))}%"></div></div>
+      ${hasTTS ? `<button class="icon-btn ${ear ? 'on' : ''}" data-act="d-ear" aria-pressed="${!!ear}" aria-label="À l'oreille : cacher le texte" title="À l'oreille : cacher le texte">${ear ? '🙈' : '👂'}</button>` : ''}
+    </div>
+    ${g.log.length === 1 ? `<p class="hint">Touche une bulle pour la traduire${hasTTS ? " · 👂 pour cacher le texte et n'écouter que la voix" : ''}</p>` : ''}
+    <div class="st-lines">${g.log.map(bubble).join('')}</div>
+    ${note}
+    <div class="dg-foot" id="dg-foot">${foot}</div>
+  </div>`;
+  const last = document.querySelector('.st-lines').lastElementChild;
+  if (g.log.length > 1) { const el = $('#dg-foot'), box = el.getBoundingClientRect(); if (box.bottom > innerHeight) window.scrollTo(0, Math.min(scrollY + box.bottom - innerHeight + 16, scrollY + last.getBoundingClientRect().top - 12)); }
+  else window.scrollTo(0, 0);
+  if (g.phase === 'type' && matchMedia('(hover: hover)').matches) $('#answer').focus({ preventScroll: true });
+}
+function endDial() {
+  const g = dial;
+  if (!g || g.phase !== 'end') return;
+  const d = g.d, pct = g.pts / (2 * g.turns), stars = pct >= 0.9 ? 3 : pct >= 0.6 ? 2 : 1, key = g.mode === 'type' ? 'w' : 's';
+  if (!S.dial) S.dial = {};
+  const c = S.dial[d.id] || (S.dial[d.id] = {}), bonus = c[key] ? 0 : 10;
+  c[key] = Math.max(c[key] || 0, stars); c.at = Date.now();
+  if (bonus) addXP(bonus);
+  bumpStreak(); save();
+  const badges = checkBadges(), nxt = DIALS[DIALS.indexOf(d) + 1];
+  stopDial(); screen = 'gameEnd';
+  if (stars === 3) setTimeout(confetti, 150);
+  app.innerHTML = `<div class="summary pop">
+    <div class="sum-emoji">${d.icon}</div>
+    <h1>${stars === 3 ? '¡Como en casa!' : stars === 2 ? '¡Te defiendes muy bien!' : '¡Misión cumplida!'}</h1>
+    <div class="dg-stars" aria-label="${stars} étoiles sur 3">${dStars(stars)}</div>
+    <p class="hero-sub">${esc(d.title)} · <b>${g.good}/${g.turns}</b> répliques naturelles du premier coup · <b>+${g.xp + bonus} XP</b></p>
+    ${g.fixes.length ? `<div class="advice"><b>À retenir</b><ul class="dg-fix">${g.fixes.map(f => `<li>${f.said ? `<s>${esc(f.said)}</s>` : ''}<b>${esc(f.best)}</b>${f.note ? `<small>${f.note}</small>` : ''}</li>`).join('')}</ul></div>` : ''}
+    <div class="advice"><b>🇪🇸 Bon à savoir</b><p>${d.cultura}</p></div>
+    <div class="advice"><b>Phrases clés</b>${dClave(d)}</div>
+    ${badgeChips(badges)}
+    <div class="actions">
+      ${key === 's' ? `<button class="btn primary big" data-act="d-start" data-id="${d.id}" data-m="type">✍️ Rejouer sans filet</button>` : nxt ? `<button class="btn primary big" data-act="d-open" data-id="${nxt.id}">Suivant : ${nxt.icon} ${esc(nxt.title)}</button>` : ''}
+      <button class="btn ghost" data-act="dials">💬 Tous les dialogues</button>
+      <button class="btn ghost" data-act="home">Retour à l'accueil <kbd>Entrée</kbd></button>
+    </div>
+  </div>`;
+  window.scrollTo(0, 0);
 }
 
 /* ---------- Prononciation ---------- */
@@ -2151,6 +2365,18 @@ const ACTIONS = {
   'v-dunno': () => vAnswer(''),
   'v-next': vNext,
   stories: renderStories,
+  dials: renderDials,
+  'd-open': el => openDial(el.dataset.id),
+  'd-start': el => startDial(el.dataset.id, el.dataset.m),
+  'd-pick': el => dPick(+el.dataset.i),
+  'd-check': () => { const x = $('#answer').value; if (x.trim()) dType(x); },
+  'd-dunno': () => dDunno(),
+  'd-self': el => dSelf(+el.dataset.g),
+  'd-next': () => dNext(),
+  'd-end': endDial,
+  'd-say': el => dSay(+el.dataset.l),
+  'd-line': el => { el.classList.toggle('show-fr'); el.classList.remove('hid'); const l = dial && dial.log[+el.dataset.l]; if (l) l.open = true; },
+  'd-ear': () => { S.settings.dialEar = !S.settings.dialEar; save(); renderDial(); },
   install: () => { if (modalRoot.innerHTML) modalRoot.innerHTML = ''; doInstall(); },
   'install-later': () => { S.settings.installLater = Date.now(); save(); renderHome(); },
   pron: renderPronList,
@@ -2196,6 +2422,14 @@ document.addEventListener('keydown', e => {
     const k = /^[1-4]$/.test(e.key) ? +e.key : 0;
     if (k && !story.answered) pickStoryQuiz(k - 1);
     else if ((e.key === 'Enter' || e.key === ' ') && story.answered) { e.preventDefault(); nextStoryQuiz(); }
+    return;
+  }
+  if (dial && screen === 'dial') {
+    if (e.key === 'Escape') return renderDials();
+    const n = /^[1-3]$/.test(e.key) ? +e.key : 0;
+    if (dial.phase === 'pick' && n) dPick(n - 1);
+    else if (dial.phase === 'type') { if (e.key === 'Enter' && e.target.id === 'answer') { e.preventDefault(); ACTIONS['d-check'](); } }
+    else if ((dial.phase === 'note' || dial.phase === 'end') && (e.key === 'Enter' || e.key === ' ') && !(e.target.closest && e.target.closest('button'))) { e.preventDefault(); dial.phase === 'end' ? endDial() : dNext(); }
     return;
   }
   if (game) {

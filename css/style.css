@@ -596,3 +596,33 @@ button { -webkit-tap-highlight-color: transparent; touch-action: manipulation; }
 .verbs .fold .conj { margin-bottom: 12px; }
 .verbs .fold .btn { margin-bottom: 14px; }
 .verbs .hero .small { margin: 16px 0 0; }
+
+/* ---------- Dialogues ---------- */
+.game.g-dial { grid-column: 1 / -1; border-color: var(--primary); background: linear-gradient(135deg, var(--surface) 0%, var(--accent-bg) 160%); }
+.dg-mission p, .advice > p { margin: 6px 0 0; }
+.dg-clave { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 8px; text-align: left; }
+.dg-clave li { display: flex; align-items: center; gap: 10px; }
+.dg-clave small { display: block; color: var(--muted); font-size: 13px; }
+.dial .icon-btn.on { border-color: var(--primary); background: var(--accent-bg); }
+.dial .st-bubble { cursor: pointer; }
+.dial .show-fr.st-bubble .st-fr { display: block !important; }
+.dial .hid .dg-t { filter: blur(7px); user-select: none; }
+.dial .st-line.me.q2 .st-bubble { background: var(--good-bg); border-color: var(--good); }
+.dial .st-line.me.q0 .st-bubble { background: var(--bad-bg); border-color: var(--bad); }
+.dial .st-line.re .st-bubble { border-color: var(--bad); border-style: dashed; }
+.dg-note { border-radius: 16px; padding: 12px 16px; border: 1px solid var(--accent); background: var(--accent-bg); }
+.dg-note.q2 { border-color: var(--good); background: var(--good-bg); }
+.dg-note.q0 { border-color: var(--bad); background: var(--bad-bg); }
+.dg-note p { margin: 6px 0 0; font-size: 15px; line-height: 1.5; }
+.dg-best { font-weight: 600; }
+.dg-foot { display: flex; flex-direction: column; gap: 12px; }
+.dg-goal { background: var(--surface-2); border-radius: 14px; padding: 10px 14px; font-size: 15px; }
+.dg-goal b { color: var(--primary); margin-right: 4px; }
+.dial.story { padding-bottom: 32px; }
+.dg-stars { font-size: 34px; color: var(--accent); letter-spacing: 4px; line-height: 1.2; }
+.dg-fix { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 12px; text-align: left; }
+.dg-fix s { display: block; color: var(--muted); font-size: 14px; }
+.dg-fix small { display: block; color: var(--muted); font-size: 13px; margin-top: 2px; }
+.dg-note mark { background: none; color: var(--bad); text-decoration: underline wavy; text-underline-offset: 3px; }
+.dg-best mark { color: var(--good); text-decoration: underline; }
+.dg-clave + .actions { margin-top: 18px; }
